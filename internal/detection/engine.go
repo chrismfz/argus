@@ -185,9 +185,13 @@ func (e *Engine) runDetection() {
 		return
 	}
 
+	var countryOf CountryFunc
+	if e.Geo != nil {
+		countryOf = e.Geo.GetCountry
+	}
 	for _, rule := range e.rules {
 		DlogEngine("Evaluating rule: %s", rule.Name)
-		matched, flows := evaluateRule(rule, recent, e.myNets)
+		matched, flows := evaluateRule(rule, recent, e.myNets, countryOf)
 		if !matched {
 			DlogEngine("Rule '%s' did not match.", rule.Name)
 			continue

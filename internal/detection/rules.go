@@ -41,7 +41,12 @@ type DetectionRule struct {
 	BlackholeTarget string   `yaml:"blackhole_target,omitempty"` // "src" (default) | "dst"
 	ExcludeDstIPs   []string `yaml:"exclude_dst_ips,omitempty"`  // exact IPs
 	ExcludeSrcIPs   []string `yaml:"exclude_src_ips,omitempty"`
-	OnlyPrefixes    []string `yaml:"only_prefixes,omitempty"` // if set, match only if (src OR dst) in these CIDRs
+	// ExcludeSrcCountries skips flows whose source IP geolocates to one of
+	// these ISO 3166-1 alpha-2 codes (case-insensitive, e.g. [GR]). An IP
+	// with no known country is never excluded, so a missing GeoIP database
+	// keeps the rule detecting instead of silently disabling it.
+	ExcludeSrcCountries []string `yaml:"exclude_src_countries,omitempty"`
+	OnlyPrefixes        []string `yaml:"only_prefixes,omitempty"` // if set, match only if (src OR dst) in these CIDRs
 
 }
 

@@ -204,12 +204,19 @@ rules:
 
 
   # ──────────────── Slow SYN Attacks ────────────────
+  # GR excluded: customers' deploy/sync tools open one SSH connection per
+  # file (~20/min), which looks exactly like a throttled brute-forcer to
+  # netflow. 2026-11-23..12-07: 219 alerts / 166 IPs; the 3 GR sources were
+  # all residential/CGN (one a confirmed customer, ticket #773055), none an
+  # attacker. CFM's sshd brute-force protection still covers GR sources,
+  # since it sees failed logins.
   - name: slow_syn_scan_ssh
     proto: tcp
     direction: ingress
     dst_port: [22, 65535]
     tcp_flags: SYN
     same_dst_ip: true
+    exclude_src_countries: [GR]
     min_flows: 20
     time_window: 60s
     action: alert,blackhole

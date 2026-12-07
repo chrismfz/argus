@@ -90,11 +90,15 @@ rules:
     blackhole_time: [14400, 28800, 57600, 86400, 0]
 
 
+  # 62.74.230.222 (Vodafone static, dumy222.panafonet.gr): a customer's office
+  # submitting to mymail.myip.gr:587 — 186 of 195 smtp_brute alerts over
+  # 2026-11-23..12-07, 10-20/day.
   - name: smtp_brute
     proto: tcp
     direction: ingress
     dst_port: [25, 26, 465, 587]
     same_dst_ip: true
+    exclude_src_ips: ["62.74.230.222"]
     min_flows: 40
     time_window: 20s
     action: alert

@@ -19,6 +19,10 @@ Every behavior-changing PR must add an entry under **Unreleased**.
     all residential/CGN lines, one of them a confirmed customer (ticket
     #773055), and none looked like an attacker. CFM's sshd brute-force
     protection still covers GR sources.
+- `smtp_brute` excludes 62.74.230.222, a customer's office submitting to
+  `mymail.myip.gr:587`. It was 186 of the rule's 195 alerts over
+  2026-11-23..12-07 (10-20 a day). The rule is alert-only, so this removes
+  noise, not blocks.
 
 ### Fixed
 - **`exclude_src_ips` and `exclude_dst_ips` now work.** Their `continue` only

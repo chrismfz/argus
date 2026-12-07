@@ -23,6 +23,11 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   `mymail.myip.gr:587`. It was 186 of the rule's 195 alerts over
   2026-11-23..12-07 (10-20 a day). The rule is alert-only, so this removes
   noise, not blocks.
+- `slow_syn_scan_rdp` now excludes `GR` too. An RDP client reconnecting to a
+  customer's Windows VPS easily makes the rule's 8 connections a minute.
+  From 2026-08-21 to 2026-12-07 the rule blackholed 4 GR addresses, all
+  residential, each once, with nothing else against them in CFM. None of
+  its 174 alerts in 2026-11-23..12-07 came from GR.
 
 ### Fixed
 - **`exclude_src_ips` and `exclude_dst_ips` now work.** Their `continue` only

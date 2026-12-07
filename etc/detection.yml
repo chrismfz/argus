@@ -230,12 +230,17 @@ rules:
     blackhole_time: [14400, 28800, 57600, 86400, 0]
 
 
+  # GR excluded: an RDP client reconnecting to a customer's Windows VPS easily
+  # makes 8 connections/min. 2026-08-21..12-07: 4 GR blackholes, all
+  # residential, one-off, nothing else in CFM; 0 GR among the rule's 174
+  # alerts of 2026-11-23..12-07.
   - name: slow_syn_scan_rdp
     proto: tcp
     direction: ingress
     dst_port: 3389
     tcp_flags: SYN
     same_dst_ip: true
+    exclude_src_countries: [GR]
     min_flows: 8
     time_window: 60s
     action: alert,blackhole

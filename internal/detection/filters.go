@@ -32,8 +32,35 @@ func ipInAny(ipStr string, nets []*net.IPNet) bool {
 
 // DlogEngine is assumed to be available from engine.go as this file is part of the same package.
 
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// countrySet normalises a rule's country codes (trimmed, upper-case).
+func countrySet(codes []string) map[string]struct{} {
+	if len(codes) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(codes))
+	for _, c := range codes {
+		if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+			out[c] = struct{}{}
+		}
+	}
+	return out
+}
+
+// CountryFunc maps an IP to its ISO 3166-1 alpha-2 country code, or "" when
+// unknown. Lookups must be local (GeoIP database), never network I/O.
+type CountryFunc func(ip string) string
+
 // 🔎 Ελέγχει αν ένας rule ταιριάζει με πρόσφατα flows
-func evaluateRule(rule DetectionRule, flows []Flow, myNets []*net.IPNet) (bool, []Flow) {
+func evaluateRule(rule DetectionRule, flows []Flow, myNets []*net.IPNet, countryOf CountryFunc) (bool, []Flow) {
 	now := time.Now().UTC() // CHANGED: Use UTC for consistent time comparison
 	window, err := time.ParseDuration(rule.TimeWindow)
 	if err != nil {
@@ -54,6 +81,11 @@ func evaluateRule(rule DetectionRule, flows []Flow, myNets []*net.IPNet) (bool, 
 	srcPorts := rule.SrcPorts()
 
 	onlyNets := parseCIDRs(rule.OnlyPrefixes)
+	excludeCountries := countrySet(rule.ExcludeSrcCountries)
+	if len(excludeCountries) > 0 && countryOf == nil {
+		DlogEngine("Rule '%s' has exclude_src_countries but no GeoIP lookup; not excluding.", rule.Name)
+	}
+	srcCountry := make(map[string]string) // per-call cache: one lookup per source
 	for _, f := range flows {
 		if f.Timestamp.Before(cutoff) {
 			DlogEngine("  Flow %s->%s (at %s) is before rule cutoff %s, skipping.", f.SrcIP, f.DstIP, f.Timestamp.Format(time.RFC3339Nano), cutoff.Format(time.RFC3339)) // CHANGED: Call DlogEngine
@@ -61,17 +93,13 @@ func evaluateRule(rule DetectionRule, flows []Flow, myNets []*net.IPNet) (bool, 
 		}
 
 		// Per-rule exact excludes
-		for _, x := range rule.ExcludeDstIPs {
-			if f.DstIP == x {
-				DlogEngine("  Excluding dst %s per rule.", x)
-				continue
-			}
+		if containsString(rule.ExcludeDstIPs, f.DstIP) {
+			DlogEngine("  Excluding dst %s per rule.", f.DstIP)
+			continue
 		}
-		for _, x := range rule.ExcludeSrcIPs {
-			if f.SrcIP == x {
-				DlogEngine("  Excluding src %s per rule.", x)
-				continue
-			}
+		if containsString(rule.ExcludeSrcIPs, f.SrcIP) {
+			DlogEngine("  Excluding src %s per rule.", f.SrcIP)
+			continue
 		}
 		// Per-rule CIDR scoping (if set, require src OR dst in allowed set)
 		if len(onlyNets) > 0 && !(ipInAny(f.SrcIP, onlyNets) || ipInAny(f.DstIP, onlyNets)) {
@@ -189,6 +217,20 @@ func evaluateRule(rule DetectionRule, flows []Flow, myNets []*net.IPNet) (bool, 
 		if !isEgress && (rule.SameDstIP || rule.SameDstPort || rule.MinUniqueSrcIPs > 0 || rule.UniqueDstIPs > 0) && !isMyPrefix(f.DstIP, myNets) {
 			DlogEngine("  Flow %s->%s DstIP %s is not in myNets, and rule requires local destination. Skipping.", f.SrcIP, f.DstIP, f.DstIP) // CHANGED: Call DlogEngine
 			continue
+		}
+
+		// Source-country exclusion. Last of the per-flow gates so the GeoIP
+		// lookup only runs for flows that would otherwise count.
+		if len(excludeCountries) > 0 && countryOf != nil {
+			cc, ok := srcCountry[f.SrcIP]
+			if !ok {
+				cc = strings.ToUpper(countryOf(f.SrcIP))
+				srcCountry[f.SrcIP] = cc
+			}
+			if _, skip := excludeCountries[cc]; skip && cc != "" {
+				DlogEngine("  Flow %s->%s src country %s excluded per rule.", f.SrcIP, f.DstIP, cc)
+				continue
+			}
 		}
 
 		var k key

@@ -7,7 +7,22 @@ Every behavior-changing PR must add an entry under **Unreleased**.
 
 ## [Unreleased]
 
+### Added
+- **`exclude_src_countries` rule condition.** A rule can now skip sources by
+  GeoIP country (ISO codes, e.g. `[GR]`). The lookup is local and cached per
+  source per evaluation. A source with no known country, or a missing GeoIP
+  database, is never excluded, so the rule keeps detecting.
+  - `slow_syn_scan_ssh` now excludes `GR`. Customers' deploy/sync tools open
+    one SSH connection per file at about 20/min, the same rate as throttled
+    brute-forcers, so netflow cannot tell them apart. From 2026-11-23 to
+    2026-12-07 the rule raised 219 alerts on 166 IPs. The 3 GR sources were
+    all residential/CGN lines, one of them a confirmed customer (ticket
+    #773055), and none looked like an attacker. CFM's sshd brute-force
+    protection still covers GR sources.
+
 ### Fixed
+- **`exclude_src_ips` and `exclude_dst_ips` now work.** Their `continue` only
+  left the inner loop over the list, so a listed IP was never excluded.
 - **Cloudflare edges are no longer blackholed.** A Cloudflare edge talks to many
   of our IPs on 80/443 on behalf of its visitors, so `web_slow_scan` matched
   it.

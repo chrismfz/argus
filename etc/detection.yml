@@ -1,5 +1,11 @@
 #actions: alert and blackhole
 #TODO: API
+#
+# blackhole_time: escalating TTLs per repeat offense (seconds); 0 = permanent.
+# The last step is 30 days (2592000), not permanent: cloud/VPS IPs get
+# reassigned, and a permanent blackhole on a recycled EC2/GCP address can
+# silently cut off a webhook/API/monitoring service a customer needs.
+# A scanner that comes back is caught again on its next run (2026-12-08).
 
 
 rules:
@@ -16,7 +22,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
   - name: syn_flood
     proto: tcp
@@ -30,7 +36,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: udp_flood
@@ -44,7 +50,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: icmp_flood
@@ -58,7 +64,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   # ──────────────── Brute Force Attacks ────────────────
@@ -73,7 +79,7 @@ rules:
     blackhole_count: 40
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: ssh_brute_custom_port1
@@ -87,7 +93,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   # 62.74.230.222 (Vodafone static, dumy222.panafonet.gr): a customer's office
@@ -123,7 +129,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   # ──────────────── Port Scanning ────────────────
@@ -141,7 +147,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: ["65001:666"]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
 
@@ -156,7 +162,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 # "any" or "udp" in generic_scanner messes up with DNS
 # SYN-ONLY: without it, replies to our own outbound connections matched as a
@@ -175,7 +181,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: dns_flood
@@ -190,7 +196,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: slow_horizontal_scan
@@ -204,7 +210,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   # ──────────────── Slow SYN Attacks ────────────────
@@ -227,7 +233,7 @@ rules:
     blackhole_count: 40
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   # GR excluded: an RDP client reconnecting to a customer's Windows VPS easily
@@ -247,7 +253,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
 
@@ -264,7 +270,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: web_vertical_scan
@@ -279,7 +285,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 
   - name: web_slow_scan
@@ -294,7 +300,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: [ "65001:666" ]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 ### v 2025-11-03 onwards ###
 
@@ -311,7 +317,7 @@ rules:
     blackhole_count: 10
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: ["65001:666"]
-    blackhole_time: [14400, 28800, 0]
+    blackhole_time: [14400, 28800, 2592000]
 
 # UDP horizontal scan across your network on one dst port (e.g., 161 SNMP, 5060 SIP)
   - name: udp_horizontal_scan_common
@@ -373,7 +379,7 @@ rules:
     blackhole_count: 20
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: ["65001:666"]
-    blackhole_time: [14400, 28800, 0]
+    blackhole_time: [14400, 28800, 2592000]
 
 # Very slow vertical (ports) on a single host over 10 minutes.
 # SYN-ONLY: without it, replies to our own outbound connections (Facebook/Google
@@ -402,4 +408,4 @@ rules:
     blackhole_count: 10
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: ["65001:666"]
-    blackhole_time: [14400, 28800, 0]
+    blackhole_time: [14400, 28800, 2592000]

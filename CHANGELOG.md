@@ -28,6 +28,14 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   From 2026-08-21 to 2026-12-07 the rule blackholed 4 GR addresses, all
   residential, each once, with nothing else against them in CFM. None of
   its 174 alerts in 2026-11-23..12-07 came from GR.
+- **Blackholes no longer become permanent.** The last escalation step of
+  every rule in `etc/detection.yml` is now 30 days (`2592000`) instead of `0`
+  (permanent). The CFM report gets the same TTL. On 2026-12-08, 1256 of 1337
+  active blackholes were permanent, 393 of them on AWS. Cloud addresses get
+  reassigned, so a permanent blackhole on a recycled address can silently cut
+  off a webhook, API or monitoring service a customer needs. A scanner that
+  comes back is caught again on its next run. Existing permanent blackholes
+  are unchanged; `0` still means permanent if a rule sets it.
 
 ### Fixed
 - **`exclude_src_ips` and `exclude_dst_ips` now work.** Their `continue` only

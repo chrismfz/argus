@@ -83,9 +83,10 @@ Rule-based detection with configurable actions and automatic BGP blackholing.
 
 **Escalating blackhole TTLs** — each repeated offense gets a longer block:
 ```
-blackhole_time: [14400, 28800, 57600, 86400, 0]
-# offense 1→4h, 2→8h, 3→16h, 4→24h, 5+→permanent
+blackhole_time: [14400, 28800, 57600, 86400, 2592000]
+# offense 1→4h, 2→8h, 3→16h, 4→24h, 5+→30 days
 ```
+`0` as a step means permanent. The shipped rules end at 30 days instead, because cloud IPs get reassigned and a permanent blackhole on a recycled address can cut off a service someone needs.
 
 **Protection list** (`etc/exclude.detections.conf`) — IPs and CIDRs never blackholed, hot-reloaded via fsnotify
 
@@ -272,7 +273,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: ["65001:666"]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
   - name: horizontal_scan
     proto: tcp
@@ -285,7 +286,7 @@ rules:
     blackhole_count: 30
     blackhole_next_hop: 192.0.2.1
     blackhole_communities: ["65001:666"]
-    blackhole_time: [14400, 28800, 57600, 86400, 0]
+    blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 ```
 
 Add IPs and CIDRs that should never be blackholed to `etc/exclude.detections.conf` (one per line, comments with `#`, hot-reloaded on change).

@@ -34,10 +34,19 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   active blackholes were permanent, 393 of them on AWS. Cloud addresses get
   reassigned, so a permanent blackhole on a recycled address can silently cut
   off a webhook, API or monitoring service a customer needs. A scanner that
-  comes back is caught again on its next run. Existing permanent blackholes
-  are unchanged; `0` still means permanent if a rule sets it.
+  comes back is caught again on its next run. `0` still means permanent if a
+  rule sets it. The 1256 existing permanent blackholes were set by hand in
+  `detections.sqlite` to expire on 2027-01-07 15:11 (+02:00).
 
 ### Fixed
+- **Expired blackholes are now unblocked in CFM by the cleanup ticker.**
+  `CleanupExpiredBlackholes` withdrew the BGP route and deleted the row but
+  never told CFM. Only the in-memory TTL timer in `HandleBlackhole` did, and
+  that timer is lost on restart and never existed for a blackhole whose
+  expiry was set in the database. A blackhole reported to CFM as permanent
+  (no TTL) therefore stayed blacklisted in CFM after BGP had dropped it. If
+  CFM is unreachable at that moment the unblock is logged as failed and not
+  retried.
 - **`exclude_src_ips` and `exclude_dst_ips` now work.** Their `continue` only
   left the inner loop over the list, so a listed IP was never excluded.
 - **Cloudflare edges are no longer blackholed.** A Cloudflare edge talks to many

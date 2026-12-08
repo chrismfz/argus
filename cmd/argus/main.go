@@ -246,7 +246,13 @@ func main() {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS _healthcheck (k TEXT PRIMARY KEY, v TEXT);`); err != nil {
 		log.Fatalf("[SQLite] healthcheck table create failed: %v", err)
 	}
-	if err := detection.CleanupExpiredBlackholes(db); err != nil {
+	// Expired blackholes are unblocked in CFM too; nil when CFM is disabled
+	// (guarded so the interface is not a typed nil).
+	var cleanupReporter detection.Reporter
+	if cfm != nil {
+		cleanupReporter = cfm
+	}
+	if err := detection.CleanupExpiredBlackholes(db, cleanupReporter); err != nil {
 		log.Printf("[WARN] Failed to cleanup expired blackholes: %v", err)
 	}
 	sqlite.StartMaintenance(ctx, db, cfg.Storage.WALCheckpointInterval, cfg.Storage.IncrementalVacuumPages)
@@ -258,7 +264,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if err := detection.CleanupExpiredBlackholes(db); err != nil {
+				if err := detection.CleanupExpiredBlackholes(db, cleanupReporter); err != nil {
 					log.Printf("[WARN] Periodic blackhole cleanup error: %v", err)
 				}
 				// Retention windows come from the `retention:` config section

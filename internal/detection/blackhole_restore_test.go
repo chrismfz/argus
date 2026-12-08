@@ -56,7 +56,8 @@ func TestCleanupExpiredBlackholesHonoursOffset(t *testing.T) {
 	insertBlackholeRow(t, db, "198.51.100.4/32", "9999-12-31T00:00:00Z", "r") // permanent marker
 	insertBlackholeRow(t, db, "198.51.100.5/32", "not-a-date", "r")           // unparseable: left alone
 
-	if err := CleanupExpiredBlackholes(db); err != nil {
+	rep := &fakeReporter{}
+	if err := CleanupExpiredBlackholes(db, rep); err != nil {
 		t.Fatalf("CleanupExpiredBlackholes: %v", err)
 	}
 
@@ -76,6 +77,11 @@ func TestCleanupExpiredBlackholesHonoursOffset(t *testing.T) {
 	want := []string{"198.51.100.3/32", "198.51.100.4/32", "198.51.100.5/32"}
 	if !reflect.DeepEqual(left, want) {
 		t.Fatalf("surviving blackholes = %v; want %v", left, want)
+	}
+	// Every expired row is unblocked in CFM (bare IP, no /32): a permanent
+	// blackhole converted to a fixed expiry has no in-memory TTL timer to do it.
+	if wantUnblocked := []string{"198.51.100.1", "198.51.100.2"}; !reflect.DeepEqual(rep.unblocked, wantUnblocked) {
+		t.Fatalf("CFM unblocks = %v; want %v", rep.unblocked, wantUnblocked)
 	}
 
 	// Let the async writer land both "expired" events before the temp dir (and

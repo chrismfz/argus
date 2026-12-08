@@ -42,8 +42,17 @@ const (
 	expiredBlackholeCond = `julianday(expires_at) <= julianday('now')`
 )
 
-// Κάνει withdraw και διαγράφει expired blackholes
-func CleanupExpiredBlackholes(db *sql.DB) error {
+// CleanupExpiredBlackholes withdraws and deletes every blackhole whose
+// expires_at has passed, and tells CFM to unblock it. reporter may be nil
+// (CFM disabled).
+//
+// HandleBlackhole's in-memory TTL timer also unblocks in CFM, but it is lost
+// on restart, and rows whose expiry was set in the DB (e.g. permanent
+// blackholes converted to a fixed expiry) never had one. Without the unblock
+// here, such an IP leaves BGP but stays blacklisted in CFM forever — CFM got
+// it with no TTL. A duplicate unblock after the timer already sent one is
+// harmless.
+func CleanupExpiredBlackholes(db *sql.DB, reporter Reporter) error {
 	rows, err := db.Query(`
 		SELECT prefix, rule FROM blackholes
 		WHERE ` + expiredBlackholeCond)
@@ -90,6 +99,13 @@ func CleanupExpiredBlackholes(db *sql.DB) error {
 			Rule:   r.rule,
 			Reason: "TTL expired (cleanup)",
 		})
+
+		if reporter != nil {
+			ip := prefixIP(prefix)
+			if err := reporter.ReportUnblock(ip, "auto", "TTL expired"); err != nil {
+				log.Printf("[CFM] report unblock failed ip=%s err=%v", ip, err)
+			}
+		}
 	}
 
 	if len(expired) > 0 {

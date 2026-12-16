@@ -214,6 +214,7 @@ type Config struct {
 	FlowLog   FlowLogConfig   `yaml:"flowlog"`
 	Storage   StorageConfig   `yaml:"storage"`
 	MailWatch MailWatchConfig `yaml:"mailwatch"`
+	Overview  OverviewConfig  `yaml:"overview"`
 
 	ProtectionFeeds ProtectionFeedsConfig `yaml:"protection_feeds"`
 }
@@ -330,6 +331,31 @@ type FlowLogConfig struct {
 // FlowstoreConfig controls how much per-ASN aggregate data survives to SQLite.
 // Zero values mean "use the default"; -1 means unlimited (top-N caps) or
 // keep-forever (retentions). See ROADMAP Phase 1.
+// OverviewConfig drives the /overview page (network front page).
+type OverviewConfig struct {
+	// Uplinks names, labels and classifies the upstream interfaces the page
+	// charts. Empty = every interface in upstream_interfaces (or every
+	// interface seen, if that is unset), unlabelled and unclassified.
+	Uplinks []OverviewUplink `yaml:"uplinks"`
+	// NetworksCacheSeconds caches the "top networks" table per range and
+	// direction (a 24h window scans ~2M timeline rows). 0 = 300; negative = no cache.
+	NetworksCacheSeconds int `yaml:"networks_cache_seconds"`
+	// InsightMinGBPerDay: a network must move at least this much a day to be
+	// raised as a routing insight. 0 = 10.
+	InsightMinGBPerDay float64 `yaml:"insight_min_gb_per_day"`
+	// InsightTransitSharePct: share of a network's bytes on transit uplinks
+	// above which it counts as "mostly via transit". 0 = 90.
+	InsightTransitSharePct float64 `yaml:"insight_transit_share_pct"`
+}
+
+// OverviewUplink describes one upstream interface on the overview page.
+type OverviewUplink struct {
+	Iface        string  `yaml:"iface"`         // interface name as exported (e.g. sfp1-Synapsecom)
+	Label        string  `yaml:"label"`         // display name; empty = iface
+	Kind         string  `yaml:"kind"`          // transit | ix | other
+	CapacityMbps float64 `yaml:"capacity_mbps"` // 0 = unknown (no utilisation bar)
+}
+
 type FlowstoreConfig struct {
 	RetentionDays         int `yaml:"retention_days"`          // detail tables (top IPs/prefixes/ports/…), default 7
 	TimelineRetentionDays int `yaml:"timeline_retention_days"` // 5-min timeline tables, default 30
@@ -471,6 +497,15 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if cfg.IPProfile.MaxEntries <= 0 {
 		cfg.IPProfile.MaxEntries = 10_000
+	}
+	if cfg.Overview.NetworksCacheSeconds == 0 {
+		cfg.Overview.NetworksCacheSeconds = 300
+	}
+	if cfg.Overview.InsightMinGBPerDay <= 0 {
+		cfg.Overview.InsightMinGBPerDay = 10
+	}
+	if cfg.Overview.InsightTransitSharePct <= 0 {
+		cfg.Overview.InsightTransitSharePct = 90
 	}
 
 	applyStorageDefaults(&cfg)

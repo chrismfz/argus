@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>argus · Overview</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f1117;--bg2:#161b27;--bg3:#1e2535;--bg4:#242d3f;
+  --border:#2a3147;--text:#cdd6f4;--muted:#a6adc8;--dim:#9399b2;
+  --accent:#89b4fa;--green:#a6e3a1;--red:#f38ba8;
+  --yellow:#f9e2af;--purple:#cba6f7;--teal:#94e2d5;--orange:#fab387;
+}
+html,body{background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;font-size:14px}
+a{color:var(--accent)}a:hover{color:var(--text)}
+
+/* ── Global nav (shared across all pages) ── */
+.global-nav{display:flex;align-items:center;gap:2px;padding:0 16px;background:var(--bg2);border-bottom:1px solid var(--border);height:42px;overflow-x:auto}
+.global-nav a{padding:0 13px;height:42px;display:flex;align-items:center;font-size:13px;color:#6c7086;text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;transition:color .15s}
+.global-nav a:hover{color:var(--text)}
+.global-nav a.active{color:var(--accent);border-bottom-color:var(--accent)}
+.global-nav .sep{flex:1}
+.global-nav a.dbg{font-size:11px;opacity:.6}
+.global-nav a.dbg:hover{opacity:1}
+
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px 24px 0;max-width:1480px;margin:0 auto}
+.head h1{font-size:20px;font-weight:650;margin-right:auto}
+.ranges{display:flex;gap:6px}
+.ranges button,.dirsel button{min-height:34px;padding:4px 14px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+.ranges button[aria-pressed=true],.dirsel button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.stamp{font-size:12px;color:var(--dim)}
+.stamp.stale{color:var(--red)}
+
+main{max-width:1480px;margin:0 auto;padding:16px 24px 40px;display:flex;flex-direction:column;gap:16px}
+.panel{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:16px 18px;min-width:0}
+.panel h2{font-size:15px;font-weight:600}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.ph .more{font-size:12px}
+.sub{font-size:12px;color:var(--dim)}
+.row{display:flex;flex-wrap:wrap;gap:16px}
+.grow2{flex:2 1 640px}.grow1{flex:1 1 360px}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.tile{display:flex;flex-direction:column;gap:6px}
+.tile .lbl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.tile .val{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.tile .val small{font-size:13px;font-weight:500;color:var(--muted);margin-left:4px}
+.tile .sl{font-size:12px;color:var(--muted)}
+.tile svg{display:block;width:100%;height:26px}
+
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chartbox{position:relative}
+.chartbox svg{display:block;width:100%;height:auto}
+.tip{position:absolute;pointer-events:none;background:var(--bg4);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.5;white-space:nowrap;display:none;z-index:2}
+.tip b{font-weight:600}
+
+.uplink{padding:12px 0;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px}
+.uplink:first-of-type{border-top:none}
+.uplink .t{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.uplink .n{font-weight:600}
+.bar{height:9px;background:var(--bg3);border-radius:5px;overflow:hidden;display:flex}
+.bar>div{height:100%}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.kv b{color:var(--text);font-weight:600}
+
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:separate;border-spacing:0;min-width:720px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle;font-size:13px}
+thead th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:500}
+tbody tr:last-child td,tbody tr:last-child th{border-bottom:none}
+tbody th{font-weight:600}
+tbody th a{color:var(--text);text-decoration:none}
+tbody th a:hover{color:var(--accent)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.small{display:block;font-size:11px;font-weight:400;color:var(--dim);margin-top:2px}
+.dirsel{display:flex;gap:4px}
+.dirsel button{min-height:30px;padding:2px 10px;font-size:12px}
+
+.ins{background:var(--bg3);border-radius:8px;padding:11px 13px;display:flex;flex-direction:column;gap:3px;margin-top:8px;text-decoration:none;color:inherit}
+.ins:hover{background:var(--bg4)}
+.ins .k{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.ins .tt{font-weight:600;font-size:13px}
+.ins .b{font-size:12px;line-height:1.45;color:var(--muted)}
+
+.ev{list-style:none}
+.ev li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--border)}
+.ev li:first-child{border-top:none}
+.ev .tm{font-size:12px;color:var(--dim);min-width:42px;font-variant-numeric:tabular-nums}
+.ev .dot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none}
+.ev .x{display:flex;flex-direction:column;gap:1px;min-width:0}
+.ev .x a,.ev .x span:first-child{color:var(--text);text-decoration:none;overflow:hidden;text-overflow:ellipsis}
+.ev .x a:hover{color:var(--accent)}
+
+.hosts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 20px}
+.hosts h3{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:500;margin-bottom:4px}
+.hosts ol{list-style:none;display:flex;flex-direction:column;gap:5px}
+.hosts li{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-variant-numeric:tabular-nums}
+.hosts li a{text-decoration:none;font-family:ui-monospace,monospace;font-size:12px}
+.empty{color:var(--dim);font-size:13px;padding:12px 0}
+.err{color:var(--red);font-size:13px;padding:8px 0}
+@media (max-width:640px){.head,main{padding-left:12px;padding-right:12px}.hosts{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<nav class="global-nav">
+  <a href="/overview" class="active">Overview</a>
+  <a href="/dashboard">Traffic</a>
+  <a href="/bgp">BGP</a>
+  <a href="/routewatch">Routewatch</a>
+  <a href="/detection">Detection</a>
+  <a href="/flows">Flows</a>
+  <a href="/hosts">My Hosts</a>
+  <a href="/mail">Mail</a>
+  <a href="/alerts">Alerts</a>
+  <a href="/pathfinder">Pathfinder</a>
+  <span class="sep"></span>
+  <a href="/debug/flows" target="_blank" class="dbg">⚡ Live Flows</a>
+  <a href="/debug/rawflows" target="_blank" class="dbg">🔬 Raw Fields</a>
+</nav>
+
+<div class="head">
+  <h1>Network overview</h1>
+  <div class="ranges" role="group" aria-label="Time range">
+    <button type="button" data-r="1h">1h</button>
+    <button type="button" data-r="24h">24h</button>
+    <button type="button" data-r="7d">7d</button>
+    <button type="button" data-r="30d">30d</button>
+  </div>
+  <span class="stamp" id="stamp">loading…</span>
+</div>
+
+<main>
+  <section class="tiles" id="tiles" aria-label="Key figures"></section>
+
+  <div class="row">
+    <section class="panel grow2">
+      <div class="ph"><h2 id="chartTitle">Traffic by uplink</h2><div class="legend" id="legend"></div></div>
+      <div class="chartbox" id="chartbox"><div class="tip" id="tip"></div></div>
+      <p class="sub" id="chartNote"></p>
+    </section>
+    <section class="panel grow1">
+      <div class="ph"><h2>Uplinks</h2><a class="more" href="/dashboard">Traffic →</a></div>
+      <div id="uplinks"></div>
+    </section>
+  </div>
+
+  <div class="row">
+    <section class="panel grow2">
+      <div class="ph">
+        <h2 id="netTitle">Top networks</h2>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <div class="dirsel" role="group" aria-label="Direction">
+            <button type="button" data-d="both">in + out</button>
+            <button type="button" data-d="out">out</button>
+            <button type="button" data-d="in">in</button>
+          </div>
+          <a class="more" href="/pathfinder">Pathfinder →</a>
+        </div>
+      </div>
+      <div class="tbl" id="networks"><p class="empty">loading… (a cold 24h window takes a few seconds)</p></div>
+      <p class="sub" id="netNote"></p>
+    </section>
+    <div class="col grow1">
+      <section class="panel">
+        <div class="ph"><h2>Routing insights</h2><a class="more" href="/routewatch">Routewatch →</a></div>
+        <div id="insights"><p class="empty">loading…</p></div>
+      </section>
+      <section class="panel">
+        <div class="ph"><h2>Events</h2><a class="more" href="/alerts">Alerts →</a></div>
+        <ul class="ev" id="events"></ul>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="ph"><h2>Top hosts</h2><span class="sub" id="hostsSince"></span><a class="more" href="/hosts">My Hosts →</a></div>
+    <div class="hosts" id="hosts"></div>
+  </section>
+</main>
+
+<script>
+'use strict'
+const PALETTE = ['#89b4fa', '#94e2d5', '#cba6f7', '#fab387', '#f9e2af', '#a6e3a1', '#f38ba8']
+const KIND_LABEL = { transit: 'transit', ix: 'IX / peering', other: 'other' }
+const state = { range: localStorage.getItem('ov.range') || '24h', dir: localStorage.getItem('ov.dir') || 'both', colors: {}, data: null }
+
+const $ = id => document.getElementById(id)
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+function fmtBps(v) {
+  if (!v) return ['0', 'bps']
+  const u = ['bps', 'kbps', 'Mbps', 'Gbps', 'Tbps']; let i = 0
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
+  return [v >= 100 ? v.toFixed(0) : v.toFixed(1), u[i]]
+}
+const bps = v => fmtBps(v).join(' ')
+function fmtBytes(v) {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']; let i = 0
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + u[i]
+}
+const num = v => Number(v ?? 0).toLocaleString('en-US')
+function hhmm(ts, withDay) {
+  const d = new Date(ts * 1000)
+  const t = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  return withDay ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + t : t
+}
+const rangeLabel = r => ({ '1h': 'last hour', '24h': 'last 24h', '7d': 'last 7 days', '30d': 'last 30 days' }[r] || r)
+
+function colorFor(iface) {
+  if (!state.colors[iface]) state.colors[iface] = PALETTE[Object.keys(state.colors).length % PALETTE.length]
+  return state.colors[iface]
+}
+
+function spark(vals, color) {
+  if (!vals || vals.length < 2) return ''
+  const mx = Math.max(...vals) || 1
+  const pts = vals.map((v, i) => `${(i * 120 / (vals.length - 1)).toFixed(1)},${(24 - v / mx * 21).toFixed(1)}`).join(' ')
+  return `<svg viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`
+}
+
+const resLabel = step => step >= 86400 ? 'day' : (step >= 3600 ? 'hour' : (step >= 600 ? '10 min' : 'minute'))
+
+function tile(label, val, unit, sub, sp) {
+  return `<div class="panel tile"><span class="lbl">${label}</span><span class="val">${val}${unit ? `<small>${unit}</small>` : ''}</span>${sp || ''}<span class="sl">${sub}</span></div>`
+}
+
+function renderTiles(d, net) {
+  const [oV, oU] = fmtBps(d.now.bps_out), [iV, iU] = fmtBps(d.now.bps_in)
+  const s = d.series, t = d.totals
+  const res = resLabel(d.step)
+  const h = []
+  h.push(tile('Outbound now', oV, oU, `peak ${bps(t.peak_bps_out)} (${res} avg) · ${fmtBytes(t.bytes_out)} ${rangeLabel(d.range)}`, spark(s.sum_out, '#89b4fa')))
+  h.push(tile('Inbound now', iV, iU, `peak ${bps(t.peak_bps_in)} (${res} avg) · ${fmtBytes(t.bytes_in)} ${rangeLabel(d.range)}`, spark(s.sum_in, '#fab387')))
+  h.push(tile('Flows', num(Math.round(d.now.flows_per_sec)), '/s', `${d.now.window_minutes}-min average`))
+  if (d.peering_share) {
+    const ixLines = s.lines.filter(l => l.kind === 'ix')
+    const share = s.sum_out.map((v, i) => v ? ixLines.reduce((a, l) => a + l.out[i], 0) / v : 0)
+    h.push(tile('Peering share', d.peering_share.out_pct.toFixed(0), '%', `of outbound skips transit · in ${d.peering_share.in_pct.toFixed(0)}%`, spark(share, '#94e2d5')))
+  }
+  h.push(tile('Networks', net ? num(net.asn_count) + (net.asn_count_is_min ? '+' : '') : '…', 'ASNs', net ? `talked to, ${rangeLabel(d.range)}` : 'loading…'))
+  if (d.bgp) {
+    const b = d.bgp.summary || {}, f = d.bgp.fullest_feed
+    const ok = b.established === b.total
+    const st = !d.bgp.reachable ? '<span style="color:var(--red)">router unreachable</span>'
+      : ok ? '<span style="color:var(--green)">all established</span>' : `<span style="color:var(--red)">${b.total - b.established} down</span>`
+    h.push(tile('BGP sessions', `${b.established ?? 0} / ${b.total ?? 0}`, '', st + (f ? ` · ${num(f.prefixes)} routes from AS${f.remote_as}` : '')))
+  }
+  if (d.blackholes) {
+    const day = d.blackholes.last_24h || {}
+    h.push(tile('Blackholes', num(d.blackholes.active), 'active', `24h: ${num(day.announced || 0)} announced · ${num(day.expired || 0)} expired`))
+  }
+  $('tiles').innerHTML = h.join('')
+}
+
+// Mirrored stacked areas: out above the axis, in below, one band per uplink.
+function renderChart(d) {
+  const s = d.series, W = 1000, n = s.ts.length
+  $('chartTitle').textContent = `Traffic by uplink · ${rangeLabel(d.range)}`
+  const maxOut = Math.max(1, ...s.sum_out), maxIn = Math.max(1, ...s.sum_in)
+  const max = Math.max(maxOut, maxIn)
+  // One scale for both directions keeps them comparable; give "in" at least 50px.
+  const TOP = 190, k = TOP / max, BOT = Math.max(50, maxIn * k + 12), H = TOP + BOT + 22
+  const x = i => n < 2 ? 0 : i * W / (n - 1)
+  const lines = s.lines
+  const base = new Array(n).fill(0), baseIn = new Array(n).fill(0)
+  let paths = ''
+  lines.forEach(l => {
+    const c = colorFor(l.iface)
+    const up = [], dn = []
+    for (let i = 0; i < n; i++) { up.push(`${x(i).toFixed(1)},${(TOP - (base[i] + l.out[i]) * k).toFixed(1)}`) }
+    for (let i = n - 1; i >= 0; i--) { dn.push(`${x(i).toFixed(1)},${(TOP - base[i] * k).toFixed(1)}`) }
+    paths += `<path d="M${up.join(' L')} L${dn.join(' L')} Z" fill="${c}" fill-opacity=".85"/>`
+    const up2 = [], dn2 = []
+    for (let i = 0; i < n; i++) { up2.push(`${x(i).toFixed(1)},${(TOP + (baseIn[i] + l.in[i]) * k).toFixed(1)}`) }
+    for (let i = n - 1; i >= 0; i--) { dn2.push(`${x(i).toFixed(1)},${(TOP + baseIn[i] * k).toFixed(1)}`) }
+    paths += `<path d="M${up2.join(' L')} L${dn2.join(' L')} Z" fill="${c}" fill-opacity=".45"/>`
+    for (let i = 0; i < n; i++) { base[i] += l.out[i]; baseIn[i] += l.in[i] }
+  })
+  // grid: 4 lines above the axis
+  let grid = ''
+  for (let g = 1; g <= 4; g++) {
+    const v = max * g / 4, y = TOP - v * k
+    grid += `<line x1="0" x2="${W}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#2a3147"/><text x="4" y="${(y - 4).toFixed(1)}" fill="#9399b2" font-size="11">${bps(v)}</text>`
+  }
+  // x labels: ~6
+  let xl = ''
+  const every = Math.max(1, Math.round(n / 6))
+  for (let i = 0; i < n; i += every) {
+    const lbl = d.step >= 86400 ? new Date(s.ts[i] * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : hhmm(s.ts[i], d.step >= 3600)
+    xl += `<text x="${x(i).toFixed(1)}" y="${H - 4}" fill="#9399b2" font-size="11" text-anchor="${i === 0 ? 'start' : 'middle'}">${lbl}</text>`
+  }
+  const svg = `<svg viewBox="0 0 ${W} ${H.toFixed(0)}" role="img" aria-label="Outbound (up) and inbound (down) traffic per uplink">${grid}${paths}
+    <line x1="0" x2="${W}" y1="${TOP}" y2="${TOP}" stroke="#a6adc8"/>
+    <text x="${W - 4}" y="${TOP - 6}" fill="#a6adc8" font-size="11" text-anchor="end">OUT ↑</text>
+    <text x="${W - 4}" y="${TOP + 15}" fill="#a6adc8" font-size="11" text-anchor="end">IN ↓</text>
+    ${xl}<line id="cursor" x1="0" x2="0" y1="0" y2="${TOP + BOT}" stroke="#cdd6f4" stroke-opacity=".5" visibility="hidden"/></svg>`
+  const box = $('chartbox')
+  box.querySelectorAll('svg').forEach(e => e.remove())
+  box.insertAdjacentHTML('afterbegin', svg)
+  $('legend').innerHTML = lines.map(l => `<span><span class="sw" style="background:${colorFor(l.iface)}"></span>${esc(l.label)}</span>`).join('') +
+    '<span>solid = out · faded = in</span>'
+  $('chartNote').textContent = d.series_note || ''
+
+  const el = box.querySelector('svg'), tip = $('tip'), cur = el.querySelector('#cursor')
+  el.onmousemove = ev => {
+    const r = el.getBoundingClientRect()
+    const i = Math.max(0, Math.min(n - 1, Math.round((ev.clientX - r.left) / r.width * (n - 1))))
+    cur.setAttribute('x1', x(i)); cur.setAttribute('x2', x(i)); cur.setAttribute('visibility', 'visible')
+    const when = d.step >= 86400 ? new Date(s.ts[i] * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : hhmm(s.ts[i], d.step >= 3600)
+    tip.innerHTML = `<b>${when}</b><br>` + lines.map(l => `<span class="sw" style="background:${colorFor(l.iface)}"></span>${esc(l.label)}: ↑ ${bps(l.out[i])} · ↓ ${bps(l.in[i])}`).join('<br>') +
+      `<br>total: ↑ ${bps(s.sum_out[i])} · ↓ ${bps(s.sum_in[i])}`
+    tip.style.display = 'block'
+    const px = ev.clientX - box.getBoundingClientRect().left
+    tip.style.left = Math.min(px + 14, box.clientWidth - tip.offsetWidth - 4) + 'px'
+    tip.style.top = '8px'
+  }
+  el.onmouseleave = () => { tip.style.display = 'none'; cur.setAttribute('visibility', 'hidden') }
+}
+
+function renderUplinks(d) {
+  if (!d.uplinks.length) { $('uplinks').innerHTML = '<p class="empty">No uplink traffic in this range.</p>'; return }
+  $('uplinks').innerHTML = d.uplinks.map(u => {
+    const c = colorFor(u.iface)
+    const bar = u.capacity_mbps
+      ? `<div class="bar" role="img" aria-label="${u.util_pct}% of ${u.capacity_mbps} Mbps"><div style="width:${Math.min(100, Math.max(0.5, u.util_pct))}%;background:${c}"></div></div><span class="sub">${u.util_pct.toFixed(1)}% of ${num(u.capacity_mbps)} Mbps now</span>`
+      : `<span class="sub">capacity not set (overview.uplinks)</span>`
+    return `<div class="uplink">
+      <div class="t"><span class="n"><span class="sw" style="background:${c}"></span>${esc(u.label)}</span><span class="sub">${esc(KIND_LABEL[u.kind] || '')}${u.label !== u.iface ? ' · ' + esc(u.iface) : ''}</span></div>
+      ${bar}
+      <div class="kv">
+        <span>now <b>↑ ${bps(u.now_bps_out)}</b></span><span><b>↓ ${bps(u.now_bps_in)}</b></span>
+        <span>peak ↑ ${bps(u.peak_bps_out)}</span><span>peak ↓ ${bps(u.peak_bps_in)}</span>
+        <span><b>${u.share_out_pct.toFixed(1)}%</b> of out</span><span><b>${u.share_in_pct.toFixed(1)}%</b> of in</span>
+        <span>${fmtBytes(u.bytes_out)} out</span><span>${fmtBytes(u.bytes_in)} in</span>
+      </div></div>`
+  }).join('') + `<p class="sub" style="margin-top:6px">now = last ${d.now.window_minutes} min · peaks are ${resLabel(d.step)} averages</p>`
+}
+
+function renderEvents(d) {
+  const ev = d.events || []
+  if (!ev.length) { $('events').innerHTML = '<li class="empty">No recent events.</li>'; return }
+  const col = { critical: 'var(--red)', warning: 'var(--yellow)', info: 'var(--green)', blackhole: 'var(--red)' }
+  const today = new Date().toDateString()
+  $('events').innerHTML = ev.map(e => {
+    const t = new Date(e.ts * 1000)
+    const when = t.toDateString() === today ? hhmm(e.ts) : t.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
+    const title = e.link ? `<a href="${esc(e.link)}">${esc(e.title)}</a>` : `<span>${esc(e.title)}</span>`
+    return `<li><span class="tm">${when}</span><span class="dot" style="background:${col[e.severity] || 'var(--dim)'}" aria-hidden="true"></span>
+      <span class="x">${title}<span class="sub">${esc(e.detail || e.source || '')}</span></span></li>`
+  }).join('')
+}
+
+function renderHosts(d) {
+  const h = d.hosts
+  if (!h) { $('hosts').innerHTML = '<p class="empty">Telemetry not running.</p>'; return }
+  $('hostsSince').textContent = 'since ' + hhmm(h.since, true) + ' (daily reset or restart)'
+  const list = (rows, key) => rows && rows.length
+    ? `<ol>${rows.map(r => `<li><a href="/ip/${encodeURIComponent(r.ip)}">${esc(r.ip)}</a><span>${fmtBytes(r[key])}</span></li>`).join('')}</ol>`
+    : '<p class="empty">none yet</p>'
+  $('hosts').innerHTML = `<div><h3>Receiving (in)</h3>${list(h.in, 'bytes_in')}</div><div><h3>Sending (out)</h3>${list(h.out, 'bytes_out')}</div>`
+}
+
+function renderNetworks(net) {
+  $('netTitle').textContent = `Top networks · ${rangeLabel(state.range)}`
+  const asns = net.asns || []
+  if (!asns.length) { $('networks').innerHTML = '<p class="empty">No traffic in this window.</p>'; return }
+  const rows = asns.map(a => {
+    const split = (a.upstreams || []).filter(u => u.share_pct >= 0.5)
+      .map(u => `<div style="width:${u.share_pct}%;background:${colorFor(u.iface)}" title="${esc(u.iface)} ${u.share_pct}%"></div>`).join('')
+    const main = (a.upstreams || []).slice().sort((x, y) => y.share_pct - x.share_pct)[0]
+    const label = main ? (state.data?.uplinks.find(u => u.iface === main.iface)?.label || main.iface) : ''
+    const r = a.route
+    const path = r ? `${esc(r.transit)}<span class="small">${r.min_hops} AS hops · ${esc((r.sample_as_path || []).join(' → '))}</span>`
+      : `<span class="small">${esc(a.route_error || '')}</span>`
+    return `<tr>
+      <td class="num" style="color:var(--dim)">${a.rank}</td>
+      <th scope="row"><a href="/asn/${a.asn}">${esc(a.name || 'AS' + a.asn)}</a><span class="small">AS${a.asn}</span></th>
+      <td class="num">${a.gb_per_day.toFixed(1)}</td>
+      <td class="num" style="color:var(--muted)">${a.share_pct.toFixed(1)}%</td>
+      <td><div class="bar" role="img" aria-label="${esc(label)} ${main ? main.share_pct : 0}%">${split}</div><span class="small">${main ? main.share_pct.toFixed(0) + '% ' + esc(label) : ''}</span></td>
+      <td>${path}</td></tr>`
+  }).join('')
+  $('networks').innerHTML = `<table><thead><tr>
+    <th scope="col" class="num" style="width:4%">#</th><th scope="col" style="width:24%">Network</th>
+    <th scope="col" class="num" style="width:10%">GB / day</th><th scope="col" class="num" style="width:9%">Share</th>
+    <th scope="col" style="width:20%">Exits via</th><th scope="col" style="width:33%">Best path</th>
+  </tr></thead><tbody>${rows}</tbody></table>`
+  const notes = []
+  if (net.others) notes.push(`${net.others.share_pct.toFixed(2)}% of bytes are folded tail ASNs`)
+  if (net.window_note) notes.push(net.window_note)
+  notes.push('computed ' + hhmm(net.computed_at) + ', cached a few minutes')
+  $('netNote').textContent = notes.join(' · ')
+
+  const ins = net.insights || []
+  const kc = { peering: 'var(--orange)', check: 'var(--yellow)', path: 'var(--accent)' }
+  const kl = { peering: 'Peering candidate', check: 'Check routing', path: '2nd upstream' }
+  $('insights').innerHTML = ins.length
+    ? ins.map(i => `<a class="ins" href="${esc(i.link || '#')}"><span class="k" style="color:${kc[i.kind]}">${kl[i.kind] || esc(i.kind)}</span><span class="tt">${esc(i.title)}</span><span class="b">${esc(i.body)}</span></a>`).join('')
+    : `<p class="empty">${esc(net.insights_note || 'Nothing stands out in this window.')}</p>`
+}
+
+let netSeq = 0, lastNet = null
+async function loadNetworks() {
+  const seq = ++netSeq
+  $('networks').innerHTML = '<p class="empty">loading… (a cold 24h window takes a few seconds)</p>'
+  try {
+    const r = await fetch(`/api/overview/networks?range=${state.range}&dir=${state.dir}`)
+    const j = await r.json()
+    if (seq !== netSeq) return
+    if (!r.ok) throw new Error(j.error || r.statusText)
+    lastNet = j
+    renderNetworks(j)
+    if (state.data) renderTiles(state.data, j)
+  } catch (e) {
+    if (seq !== netSeq) return
+    $('networks').innerHTML = `<p class="err">Could not load networks: ${esc(e.message)}</p>`
+    $('insights').innerHTML = ''
+  }
+}
+
+let ovSeq = 0
+async function loadOverview() {
+  const seq = ++ovSeq
+  try {
+    const r = await fetch(`/api/overview?range=${state.range}`)
+    const d = await r.json()
+    if (seq !== ovSeq) return
+    if (!r.ok) throw new Error(d.error || r.statusText)
+    state.data = d
+    renderTiles(d, lastNet && lastNet.range === state.range ? lastNet : null)
+    renderChart(d); renderUplinks(d); renderEvents(d); renderHosts(d)
+    $('stamp').textContent = 'updated ' + hhmm(d.generated_at); $('stamp').classList.remove('stale')
+  } catch (e) {
+    $('stamp').textContent = 'update failed: ' + e.message; $('stamp').classList.add('stale')
+  }
+}
+
+function setPressed() {
+  document.querySelectorAll('.ranges button').forEach(b => b.setAttribute('aria-pressed', b.dataset.r === state.range))
+  document.querySelectorAll('.dirsel button').forEach(b => b.setAttribute('aria-pressed', b.dataset.d === state.dir))
+}
+document.querySelectorAll('.ranges button').forEach(b => b.onclick = () => {
+  state.range = b.dataset.r; localStorage.setItem('ov.range', state.range); lastNet = null
+  setPressed(); loadOverview(); loadNetworks()
+})
+document.querySelectorAll('.dirsel button').forEach(b => b.onclick = () => {
+  state.dir = b.dataset.d; localStorage.setItem('ov.dir', state.dir); setPressed(); loadNetworks()
+})
+setPressed(); loadOverview(); loadNetworks()
+setInterval(() => { if (!document.hidden) loadOverview() }, 60000)
+</script>
+</body>
+</html>

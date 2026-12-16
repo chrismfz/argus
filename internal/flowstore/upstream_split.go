@@ -50,6 +50,11 @@ type UpstreamSplitResult struct {
 	PerUpstream []ASNUpstreamBytes `json:"per_upstream"`
 	ASNCount    int                `json:"asn_count"`
 	ASNs        []ASNUpstreamSplit `json:"asns"`
+	// Others is the tail folded at rollup time (daily_asn_iface_min_share):
+	// counted in the totals and per-upstream sums, never ranked. When set,
+	// ASNCount is a lower bound (ASNCountIsMin).
+	Others        *ASNUpstreamSplit `json:"others,omitempty"`
+	ASNCountIsMin bool              `json:"asn_count_is_min,omitempty"`
 }
 
 // NormIfaceLabel lowercases and strips separators so "gr-ix", "GRIX" and
@@ -103,7 +108,7 @@ func sumSplitSource(ctx context.Context, db *sql.DB, src splitSource, sums map[s
 // drops interfaces whose normalised name contains excludeIface (when set),
 // ranks ASNs by dir and returns the top N with names.
 //
-// Whole days already rolled into flowstore_daily_asn_iface (~60k rows/day) are
+// Whole days already rolled into flowstore_daily_asn_iface (~8k rows/day) are
 // read from there; the partial first/last day and any day not rolled yet come
 // from the 5-min flowstore_timeline_iface (~2M rows/day), so a window of many
 // days costs about one timeline day plus the rollup. Callers should still bound
@@ -169,6 +174,13 @@ func QueryASNUpstreamSplit(ctx context.Context, db *sql.DB, since, until int64, 
 			pu.BytesOut += b
 			res.TotalOut += b
 		}
+	}
+
+	if o := byASN[ASNOthers]; o != nil {
+		delete(byASN, ASNOthers)
+		sort.Slice(o.Upstreams, func(i, j int) bool { return upstreamLess(o.Upstreams[i], o.Upstreams[j]) })
+		o.Name = "others (folded tail ASNs)"
+		res.Others, res.ASNCountIsMin = o, true
 	}
 
 	all := make([]ASNUpstreamSplit, 0, len(byASN))

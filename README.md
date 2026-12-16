@@ -616,9 +616,12 @@ traffic is steady is your leak.
   `GET /debug/rollup?ip=<ip>` or `?asn=<n>&days=<n>`
 - `flowstore_daily_asn_iface` — daily bytes per (remote ASN, direction,
   upstream interface), rolled from the 5-min per-interface timeline before it is
-  pruned (every ASN, no top-N; backfilled at startup from whatever whole days
-  the timeline still holds). Kept for `daily_retention_days`; it is what lets the
-  MCP `top_asns` tool answer 30-day windows in a few seconds (~1.5M rows)
+  pruned (backfilled at startup from whatever whole days the timeline still
+  holds). Each day's tail — ASNs below `daily_asn_iface_min_share` (default
+  1e-6) of the day's bytes — is folded into one "others" row per direction and
+  interface, so totals stay exact (~8k rows/day instead of ~53k). Kept for
+  `daily_retention_days`; it is what lets the MCP `top_asns` tool answer 30-day
+  windows in under a second
 - `telemetry_*_buckets` — per-minute global/ASN/interface time series
 - `mail_egress_buckets` / `mail_egress_senders` — outbound mail per sender
   (5-min buckets, `retention.mail_egress` default 30d) and the per-sender memory

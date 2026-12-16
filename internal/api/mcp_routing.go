@@ -100,8 +100,8 @@ type mcpTopASN struct {
 
 // mcpTopASNsWholeDaysAbove is the window (hours) above which top_asns reports
 // whole UTC days: the last ceil(hours/24) complete days, ending today 00:00
-// UTC. Those are served entirely from the daily ASN×iface rollup (~3.5s for
-// a month, ~53k rows/day), whereas a "now minus N hours" window always needs one full
+// UTC. Those are served entirely from the daily ASN×iface rollup (~0.45s
+// for a month, ~8k rows/day after tail folding), whereas a "now minus N hours" window always needs one full
 // day's worth of 5-min timeline for its two partial edge days (~2M rows, ~7s).
 // Complete days also avoid weighting the result toward one time of day.
 const mcpTopASNsWholeDaysAbove = 48
@@ -234,6 +234,14 @@ func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 	}
 	if windowNote != "" {
 		reply["window_note"] = windowNote
+	}
+	if res.Others != nil {
+		reply["others"] = map[string]any{
+			"bytes_in": res.Others.BytesIn, "bytes_out": res.Others.BytesOut,
+			"share_pct": pct(res.Others.Total(q.Dir), rankedTotal),
+			"note":      "tail ASNs below flowstore.daily_asn_iface_min_share of a day's bytes, folded in the daily rollup; counted in all totals, never ranked",
+		}
+		reply["asn_count_is_min"] = true
 	}
 	return reply, nil
 }

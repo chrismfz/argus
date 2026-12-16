@@ -2,9 +2,11 @@ package flowstore
 
 // daily_asn_iface.go — Tier-2 daily rollup of the per-upstream-interface
 // timeline: bytes per (day, ASN, dir, iface), every ASN (no top-N, like its
-// source flowstore_timeline_iface). It lets QueryASNUpstreamSplit answer
-// month-long windows from ~60k rows per day instead of ~2M, and keeps the
-// upstream split for daily_retention_days instead of the 30-day timeline.
+// source flowstore_timeline_iface) except a tail folded into one "others" row
+// per (dir, iface) — see Settings.DailyASNIfaceMinShare. It lets
+// QueryASNUpstreamSplit answer month-long windows from ~8k rows per day
+// instead of ~2M, and keeps the upstream split for daily_retention_days
+// instead of the 30-day timeline.
 //
 // It has its own done-marker table rather than sharing flowstore_rollup_done,
 // so days the detail rollup already marked are still backfilled here from
@@ -24,6 +26,11 @@ import (
 	"argus/internal/sqlite"
 )
 
+// ASNOthers is the asn of a flowstore_daily_asn_iface "others" row: the
+// (dir, iface) sum of every ASN below daily_asn_iface_min_share that day.
+// 4294967295 is reserved (RFC 7300) and never appears in flow data.
+const ASNOthers uint32 = 4294967295
+
 func initASNIfaceRollupSchema(db *sql.DB) error {
 	_, err := db.Exec(`
 	CREATE TABLE IF NOT EXISTS flowstore_daily_asn_iface (
@@ -31,10 +38,13 @@ func initASNIfaceRollupSchema(db *sql.DB) error {
 		asn   INTEGER NOT NULL,
 		dir   TEXT    NOT NULL,
 		iface TEXT    NOT NULL,
-		bytes INTEGER NOT NULL DEFAULT 0
+		bytes INTEGER NOT NULL DEFAULT 0,
+		-- ASNs this row stands for: 1, or how many tail ASNs an "others" row
+		-- (asn = ASNOthers) folded together.
+		asns  INTEGER NOT NULL DEFAULT 1
 	);
 	-- One covering index and no PRIMARY KEY: the whole-day range scan in
-	-- QueryASNUpstreamSplit never touches the table b-tree, and ~60k rows/day
+	-- QueryASNUpstreamSplit never touches the table b-tree, and ~8k rows/day
 	-- kept for two years would make a second (PK) index cost gigabytes.
 	-- (day, asn, dir, iface) is still unique by construction: a day is
 	-- cleared before it is (re-)rolled from a GROUP BY on exactly those keys.
@@ -94,9 +104,11 @@ func (s *Store) rollupASNIface() error {
 	return nil
 }
 
-// rollupASNIfaceDay rolls one day: clear (idempotency), stream the day's sums
-// through a WAL read, write them in storage.write_batch_rows transactions, and
-// set the done-marker last so a partial roll is redone on the next run.
+// rollupASNIfaceDay rolls one day: clear (idempotency), read the day's sums
+// through a WAL read (~60k rows, buffered), fold the tail below
+// DailyASNIfaceMinShare into one "others" row per (dir, iface), write in
+// storage.write_batch_rows transactions, and set the done-marker last so a
+// partial roll is redone on the next run.
 func (s *Store) rollupASNIfaceDay(day int64) error {
 	batch := s.limits.WriteBatchRows
 	if _, err := sqlite.DeleteBatched(s.db, "flowstore_daily_asn_iface", "day = ?", batch, day); err != nil {
@@ -110,24 +122,59 @@ func (s *Store) rollupASNIfaceDay(day int64) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-
-	w := sqlite.NewBatchWriter(s.db, `
-		INSERT INTO flowstore_daily_asn_iface (day, asn, dir, iface, bytes)
-		VALUES (?, ?, ?, ?, ?)`, batch)
+	type cell struct {
+		asn        uint32
+		dir, iface string
+		bytes      int64
+	}
+	var cells []cell
+	var total int64
 	for rows.Next() {
-		var asn uint32
-		var dir, iface string
-		var bytes int64
-		if err := rows.Scan(&asn, &dir, &iface, &bytes); err != nil {
+		var c cell
+		if err := rows.Scan(&c.asn, &c.dir, &c.iface, &c.bytes); err != nil {
+			rows.Close()
 			return err
 		}
-		if err := w.Add(day, asn, dir, iface, bytes); err != nil {
+		cells = append(cells, c)
+		total += c.bytes
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	threshold := int64(-1) // keep every ASN
+	if share := s.limits.DailyASNIfaceMinShare; share > 0 {
+		threshold = int64(float64(total) * share)
+	}
+	type dirIface struct{ dir, iface string }
+	type folded struct{ bytes, asns int64 }
+	others := map[dirIface]*folded{}
+
+	w := sqlite.NewBatchWriter(s.db, `
+		INSERT INTO flowstore_daily_asn_iface (day, asn, dir, iface, bytes, asns)
+		VALUES (?, ?, ?, ?, ?, ?)`, batch)
+	for _, c := range cells {
+		if c.bytes < threshold {
+			k := dirIface{c.dir, c.iface}
+			o := others[k]
+			if o == nil {
+				o = &folded{}
+				others[k] = o
+			}
+			o.bytes += c.bytes
+			o.asns++
+			continue
+		}
+		if err := w.Add(day, c.asn, c.dir, c.iface, c.bytes, 1); err != nil {
 			return err
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	for k, o := range others {
+		if err := w.Add(day, ASNOthers, k.dir, k.iface, o.bytes, o.asns); err != nil {
+			return err
+		}
 	}
 	if err := w.Flush(); err != nil {
 		return err

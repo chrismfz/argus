@@ -22,8 +22,14 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   shape). The MCP `top_asns` cap goes from 72h to 720h; windows above 48h are
   the last ceil(hours/24) **complete UTC days** ending today 00:00 UTC, served
   from the rollup alone and clamped to the oldest whole day held (the reply's
-  `window_note` says when): a 30-day query reads ~1.5M rollup rows in ~3.5s on
-  production instead of ~60M timeline rows (~7s per day). `gb_per_day` and
+  `window_note` says when). Each rolled day folds every (ASN, dir, iface) row
+  below `flowstore.daily_asn_iface_min_share` (new knob, default `1e-6` of
+  the day's bytes; negative keeps every ASN) into one "others" row per
+  (dir, iface): ~53k → ~8k rows/day on production, ~0.45% of bytes, totals
+  and per-upstream sums stay exact. `top_asns` reports it as `others` and
+  marks `asn_count_is_min`. Measured on production data: a 29-day query reads
+  ~228k rows in ~0.45s instead of ~60M timeline rows (~7s per day); the
+  startup backfill of 29 days took ~6 min in the background. `gb_per_day` and
   `hours` now use the actual window length. The timeline prune is now skipped for a run if
   this rollup failed (the detail prune stays gated on the detail rollup only).
 - **MCP routing / upstream tools.** The embedded MCP server can now answer

@@ -73,6 +73,12 @@ type Settings struct {
 	MaxTrackedIPs         int // unique IP pairs tracked in RAM per bucket
 	MaxTrackedPrefixes    int
 	MaxTrackedPorts       int
+	// DailyASNIfaceMinShare folds, per rolled day, every (ASN, dir, iface) row
+	// carrying less than this fraction of the day's total bytes into one
+	// "others" row per (dir, iface) in flowstore_daily_asn_iface. Totals stay
+	// exact; only the tail ASNs' identities are dropped. 0 = default (1e-6),
+	// negative = keep every ASN.
+	DailyASNIfaceMinShare float64
 	// Rows per write transaction for the detail flush, the daily rollup and
 	// the prunes (storage.write_batch_rows). Negative = unbatched.
 	WriteBatchRows int
@@ -91,6 +97,7 @@ func DefaultSettings() Settings {
 		MaxTrackedIPs:         10000,
 		MaxTrackedPrefixes:    1000,
 		MaxTrackedPorts:       500,
+		DailyASNIfaceMinShare: 1e-6,
 		WriteBatchRows:        sqlite.DefaultWriteBatchRows,
 	}
 }
@@ -113,6 +120,9 @@ func (st Settings) withDefaults() Settings {
 	def(&st.MaxTrackedIPs, d.MaxTrackedIPs)
 	def(&st.MaxTrackedPrefixes, d.MaxTrackedPrefixes)
 	def(&st.MaxTrackedPorts, d.MaxTrackedPorts)
+	if st.DailyASNIfaceMinShare == 0 {
+		st.DailyASNIfaceMinShare = d.DailyASNIfaceMinShare
+	}
 	def(&st.WriteBatchRows, d.WriteBatchRows)
 	return st
 }

@@ -227,3 +227,64 @@ func TestASNIfaceOldestWholeDay(t *testing.T) {
 		t.Fatalf("rolled: %d", d)
 	}
 }
+
+// TestRollupASNIfaceFoldsTail checks min_share folding: tail rows become one
+// "others" row per (dir, iface), totals and per-upstream sums are unchanged,
+// and big ASNs are ranked exactly as before.
+func TestRollupASNIfaceFoldsTail(t *testing.T) {
+	db := openRollupDB(t)
+	s := &Store{db: db, limits: Settings{DailyASNIfaceMinShare: 1e-3}.withDefaults()}
+	today := dayStart(time.Now().UTC().Unix())
+	d := today - daySeconds
+	insIfaceRow(t, db, d, 6799, "out", "sfp2-GRIX", 1_000_000)
+	insIfaceRow(t, db, d, 24940, "out", "sfp1-Synapsecom", 500_000)
+	for asn := uint32(64512); asn < 64522; asn++ { // 10 tail ASNs, 100 B each (< 1e-3 of 1.5 MB)
+		insIfaceRow(t, db, d+300, asn, "out", "sfp1-Synapsecom", 100)
+	}
+	insIfaceRow(t, db, d+300, 64600, "in", "sfp2-GRIX", 50)
+
+	ctx := context.Background()
+	before, err := QueryASNUpstreamSplit(ctx, db, d, today, 10, "both", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rollupASNIface(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 4 {
+		t.Fatalf("want 2 kept + 2 others rows, got %d", n)
+	}
+	var asns, bytes int64
+	db.QueryRow(`SELECT asns, bytes FROM flowstore_daily_asn_iface WHERE asn=? AND dir='out'`, ASNOthers).Scan(&asns, &bytes)
+	if asns != 10 || bytes != 1000 {
+		t.Fatalf("others out row: asns=%d bytes=%d", asns, bytes)
+	}
+
+	db.Exec(`DELETE FROM flowstore_timeline_iface`)
+	after, err := QueryASNUpstreamSplit(ctx, db, d, today, 10, "both", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.TotalIn != before.TotalIn || after.TotalOut != before.TotalOut ||
+		!reflect.DeepEqual(after.PerUpstream, before.PerUpstream) {
+		t.Fatalf("totals changed by folding:\nbefore %+v\nafter  %+v", before, after)
+	}
+	if !reflect.DeepEqual(after.ASNs[:2], before.ASNs[:2]) || len(after.ASNs) != 2 {
+		t.Fatalf("ranked ASNs: %+v", after.ASNs)
+	}
+	if after.Others == nil || after.Others.BytesOut != 1000 || after.Others.BytesIn != 50 || !after.ASNCountIsMin {
+		t.Fatalf("others: %+v min=%v", after.Others, after.ASNCountIsMin)
+	}
+
+	// Negative share keeps every ASN.
+	db2 := openRollupDB(t)
+	s2 := &Store{db: db2, limits: Settings{DailyASNIfaceMinShare: -1}.withDefaults()}
+	insIfaceRow(t, db2, d, 6799, "out", "x", 1_000_000)
+	insIfaceRow(t, db2, d, 64512, "out", "x", 1)
+	if err := s2.rollupASNIface(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countQ(t, db2, `SELECT COUNT(*) FROM flowstore_daily_asn_iface WHERE asn=?`, ASNOthers); n != 0 {
+		t.Fatal("negative share folded rows")
+	}
+}

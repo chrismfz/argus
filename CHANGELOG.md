@@ -8,6 +8,18 @@ Every behavior-changing PR must add an entry under **Unreleased**.
 ## [Unreleased]
 
 ### Added
+- **Network overview page** (`/overview`, first in the nav; the old
+  `/dashboard` stays as "Traffic"). KPI tiles with sparklines (out/in now,
+  flows/s, peering share, networks, BGP sessions, blackholes), a mirrored
+  in/out chart per uplink for 1h / 24h / 7d / 30d, uplink utilisation, top
+  networks with their uplink split and best path, routing insights (peering
+  candidates, "direct path but still via transit", the biggest far-side AS
+  behind transit), a merged alert + blackhole feed and top hosts. Backed by
+  `/api/overview` and `/api/overview/networks` (cached). New `overview:`
+  config section: `uplinks` (iface, label, kind transit|ix|other,
+  capacity_mbps), `networks_cache_seconds` (300), `insight_min_gb_per_day`
+  (10), `insight_transit_share_pct` (90). 30d charts read the daily ASN×iface
+  rollup (whole UTC days).
 - **Daily ASN × upstream rollup; `top_asns` up to 30 days.** New Tier-2 table
   `flowstore_daily_asn_iface` holds bytes per (day, remote ASN, dir, upstream
   interface), rolled from `flowstore_timeline_iface` for every complete day

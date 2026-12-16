@@ -557,7 +557,10 @@ All endpoints require `Authorization: Bearer <token>` header and source IP in `a
 | `/mail` | GET | Mail egress page |
 | `/snmp/interfaces` | GET | Live interface traffic via SNMP |
 | `/flush` | POST | Withdraw all BGP announcements + clear DB |
-| `/dashboard` | GET | Embedded telemetry dashboard |
+| `/overview` | GET | Network front page: per-uplink traffic (mirrored in/out), KPIs, uplink utilisation, top networks with exit path, routing insights, events, top hosts. Configure `overview.uplinks` to label uplinks, mark transit vs IX and set capacities |
+| `/api/overview` | GET | JSON behind `/overview` (`range=1h\|24h\|7d\|30d`) |
+| `/api/overview/networks` | GET | Top networks + routing insights (`range`, `dir=both\|in\|out`), cached `overview.networks_cache_seconds` |
+| `/dashboard` | GET | Embedded telemetry dashboard | (now "Traffic" in the nav)
 | `/hosts` | GET | "My Hosts" per-local-host traffic page |
 | `/debug/host?ip=x&hours=N` | GET | One local host's in/out series + top peers/ASNs/ports/countries (JSON) |
 | `/debug/hosts?hours=N` | GET | Busiest local hosts by bytes (JSON) |

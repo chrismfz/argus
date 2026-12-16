@@ -285,3 +285,56 @@ func ASNIfaceOldestWholeDay(ctx context.Context, db *sql.DB) (day int64, ok bool
 	}
 	return day, ok, nil
 }
+
+// IfaceDayBytes is one day's bytes on one upstream interface.
+type IfaceDayBytes struct {
+	Day      int64  `json:"day"` // unix seconds, 00:00 UTC
+	Iface    string `json:"iface"`
+	BytesIn  uint64 `json:"bytes_in"`
+	BytesOut uint64 `json:"bytes_out"`
+}
+
+// QueryIfaceDailyBytes returns per-day, per-interface byte totals for the
+// rolled days in [since, until) (unix seconds; days not rolled yet are
+// absent). Totals include the folded "others" rows, so they are exact. It
+// reads only the covering index: ~8k entries per day.
+func QueryIfaceDailyBytes(ctx context.Context, db *sql.DB, since, until int64) ([]IfaceDayBytes, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT day, iface, dir, SUM(bytes)
+		FROM flowstore_daily_asn_iface
+		WHERE day >= ? AND day < ?
+		GROUP BY day, iface, dir
+		ORDER BY day`, since, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type key struct {
+		day   int64
+		iface string
+	}
+	idx := map[key]int{}
+	var out []IfaceDayBytes
+	for rows.Next() {
+		var day int64
+		var iface, dir string
+		var b uint64
+		if err := rows.Scan(&day, &iface, &dir, &b); err != nil {
+			return nil, err
+		}
+		k := key{day, iface}
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, IfaceDayBytes{Day: day, Iface: iface})
+		}
+		if dir == "in" {
+			out[i].BytesIn += b
+		} else {
+			out[i].BytesOut += b
+		}
+	}
+	return out, rows.Err()
+}

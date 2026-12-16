@@ -273,6 +273,23 @@ ip_profile:
 # (retentions). Raising these keeps more information at the cost of disk —
 # argus logs its SQLite footprint at startup so you can watch the effect.
 
+overview:
+  # The /overview front page. List your upstream interfaces (names as the
+  # router exports them) to label them, mark transit vs IX, and draw
+  # utilisation bars. Empty = upstream_interfaces, unlabelled.
+  uplinks: []
+  #  - iface: sfp1-Transit
+  #    label: Transit Co
+  #    kind: transit        # transit | ix | other
+  #    capacity_mbps: 1000  # 0 = unknown
+  #  - iface: sfp2-IX
+  #    label: IX
+  #    kind: ix
+  #    capacity_mbps: 1000
+  networks_cache_seconds: 300   # cache of the "top networks" table; negative = no cache
+  insight_min_gb_per_day: 10    # networks below this are never raised as routing insights
+  insight_transit_share_pct: 90 # "mostly via transit" threshold for insights
+
 flowstore:
   retention_days: 7            # 30-min detail tables (top IPs/prefixes/ports, proto, country, TCP flags)
   timeline_retention_days: 30  # 5-min per-ASN timeline (cheap — safe to raise)

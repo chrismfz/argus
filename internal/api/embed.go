@@ -40,3 +40,6 @@ var mailHTML []byte
 
 //go:embed static/nav-search.js
 var navSearchJS []byte
+
+//go:embed static/overview.html
+var overviewHTML []byte

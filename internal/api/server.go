@@ -343,6 +343,11 @@ func Start() {
 	mainMux.HandleFunc("/routeros/bgp/peers", WithMainIPOnly(handleROSBGPPeers))
 	mainMux.HandleFunc("/routeros/router/info", WithMainIPOnly(handleROSRouterInfo))
 
+	// ── Network overview (front page) — IP-only ─────────────────────────
+	mainMux.HandleFunc("/overview", WithMainIPOnly(handleOverviewPage))
+	mainMux.HandleFunc("/api/overview", WithMainIPOnly(handleOverview))
+	mainMux.HandleFunc("/api/overview/networks", WithMainIPOnly(handleOverviewNetworks))
+
 	// ── Dashboard & flow debug — IP-only ─────────────────────────────────
 	mainMux.HandleFunc("/dashboard", WithMainIPOnly(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

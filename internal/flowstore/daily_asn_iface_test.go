@@ -288,3 +288,43 @@ func TestRollupASNIfaceFoldsTail(t *testing.T) {
 		t.Fatal("negative share folded rows")
 	}
 }
+
+func TestQueryIfaceDailyBytes(t *testing.T) {
+	db := openRollupDB(t)
+	const D = daySeconds
+	ins := func(day int64, asn uint32, dir, iface string, b int64) {
+		if _, err := db.Exec(`INSERT INTO flowstore_daily_asn_iface (day, asn, dir, iface, bytes) VALUES (?,?,?,?,?)`,
+			day, asn, dir, iface, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins(5*D, 1, "in", "a", 10)
+	ins(5*D, 2, "in", "a", 5)
+	ins(5*D, ASNOthers, "out", "a", 7) // folded tail still counts
+	ins(5*D, 1, "out", "b", 3)
+	ins(6*D, 1, "in", "a", 1)
+	ins(7*D, 1, "in", "a", 100) // outside [5D, 7D)
+
+	got, err := QueryIfaceDailyBytes(context.Background(), db, 5*D, 7*D)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type k struct {
+		day   int64
+		iface string
+	}
+	want := map[k][2]uint64{
+		{5 * D, "a"}: {15, 7},
+		{5 * D, "b"}: {0, 3},
+		{6 * D, "a"}: {1, 0},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("rows: %+v", got)
+	}
+	for _, r := range got {
+		w, ok := want[k{r.Day, r.Iface}]
+		if !ok || w != [2]uint64{r.BytesIn, r.BytesOut} {
+			t.Errorf("%+v, want %v", r, w)
+		}
+	}
+}

@@ -340,6 +340,10 @@ type FlowstoreConfig struct {
 	MaxTrackedIPs         int `yaml:"max_tracked_ips"`         // unique IP pairs tracked in RAM per bucket, default 10000
 	MaxTrackedPrefixes    int `yaml:"max_tracked_prefixes"`    // default 1000
 	MaxTrackedPorts       int `yaml:"max_tracked_ports"`       // default 500
+	// Per rolled day, (ASN, dir, iface) rows below this share of the day's
+	// bytes are folded into one "others" row in flowstore_daily_asn_iface.
+	// Default 1e-6; negative keeps every ASN.
+	DailyASNIfaceMinShare float64 `yaml:"daily_asn_iface_min_share"`
 }
 
 // TelemetryConfig controls the minute-bucket time series retention.
@@ -493,6 +497,9 @@ func applyStorageDefaults(cfg *Config) {
 	defInt(&fs.RetentionDays, 7)
 	defInt(&fs.TimelineRetentionDays, 30)
 	defInt(&fs.DailyRetentionDays, 730)
+	if fs.DailyASNIfaceMinShare == 0 {
+		fs.DailyASNIfaceMinShare = 1e-6
+	}
 	defInt(&fs.TopIPs, 50)
 	defInt(&fs.TopPrefixes, 20)
 	defInt(&fs.TopPorts, 10)
@@ -632,8 +639,8 @@ func EnrichEnabled(cfg *Config, name string) bool {
 // LogStartup prints the effective configuration at startup.
 func LogStartup(cfg *Config) {
 	fs, tel, r := cfg.Flowstore, cfg.Telemetry, cfg.Retention
-	log.Printf("[CFG] storage: flowstore(detail=%dd timeline=%dd daily=%dd top{ips:%d,pfx:%d,ports:%d} track{ips:%d,pfx:%d,ports:%d}) telemetry_buckets=%dd",
-		fs.RetentionDays, fs.TimelineRetentionDays, fs.DailyRetentionDays,
+	log.Printf("[CFG] storage: flowstore(detail=%dd timeline=%dd daily=%dd asn_iface_min_share=%g top{ips:%d,pfx:%d,ports:%d} track{ips:%d,pfx:%d,ports:%d}) telemetry_buckets=%dd",
+		fs.RetentionDays, fs.TimelineRetentionDays, fs.DailyRetentionDays, fs.DailyASNIfaceMinShare,
 		fs.TopIPs, fs.TopPrefixes, fs.TopPorts,
 		fs.MaxTrackedIPs, fs.MaxTrackedPrefixes, fs.MaxTrackedPorts,
 		tel.BucketRetentionDays)

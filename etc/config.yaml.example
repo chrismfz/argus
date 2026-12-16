@@ -279,6 +279,11 @@ flowstore:
   daily_retention_days: 730    # Tier-2 daily rollups: each complete day's detail is rolled up
                                #   (top IPs/prefixes/ports/countries/proto per ASN + per-IP totals)
                                #   before the detail is pruned, and kept this long (2 years). -1 = forever
+                               #   Also bounds flowstore_daily_asn_iface (daily bytes per ASN × upstream
+                               #   interface, rolled from the 5-min timeline; ~8k rows/day after folding).
+  daily_asn_iface_min_share: 1e-6  # in that table, fold each day's (ASN, dir, iface) rows below this share
+                               #   of the day's bytes into one "others" row per (dir, iface): ~85% fewer
+                               #   rows (~0.5% of bytes), totals stay exact. -1 = keep every ASN
   top_ips: 50                  # IP pairs written per (30-min bucket, ASN, direction); -1 = all tracked
   top_prefixes: 20
   top_ports: 10

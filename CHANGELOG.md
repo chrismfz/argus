@@ -8,14 +8,38 @@ Every behavior-changing PR must add an entry under **Unreleased**.
 ## [Unreleased]
 
 ### Added
+- **Daily ASN × upstream rollup; `top_asns` up to 30 days.** New Tier-2 table
+  `flowstore_daily_asn_iface` holds bytes per (day, remote ASN, dir, upstream
+  interface), rolled from `flowstore_timeline_iface` for every complete day
+  (idempotent, own done-marker table, batched writes) before the timeline is
+  pruned, and backfilled at startup from every whole day the timeline still
+  holds. It runs at the daily maintenance tick and is retried hourly so
+  yesterday is available soon after 01:00 UTC. Retention: the existing
+  `flowstore.daily_retention_days` (default 730; negative = forever); rows and
+  markers are pruned together. About 60k rows/day on the production AS.
+  `QueryASNUpstreamSplit` now reads whole rolled days from it and only the
+  partial edges / not-yet-rolled days from the 5-min timeline (same result
+  shape). The MCP `top_asns` cap goes from 72h to 720h; windows above 48h are
+  the last ceil(hours/24) **complete UTC days** ending today 00:00 UTC, served
+  from the rollup alone and clamped to the oldest whole day held (the reply's
+  `window_note` says when). Each rolled day folds every (ASN, dir, iface) row
+  below `flowstore.daily_asn_iface_min_share` (new knob, default `1e-6` of
+  the day's bytes; negative keeps every ASN) into one "others" row per
+  (dir, iface): ~53k → ~8k rows/day on production, ~0.45% of bytes, totals
+  and per-upstream sums stay exact. `top_asns` reports it as `others` and
+  marks `asn_count_is_min`. Measured on production data: a 29-day query reads
+  ~228k rows in ~0.45s instead of ~60M timeline rows (~7s per day); the
+  startup backfill of 29 days took ~6 min in the background. `gb_per_day` and
+  `hours` now use the actual window length. The timeline prune is now skipped for a run if
+  this rollup failed (the detail prune stays gated on the detail rollup only).
 - **MCP routing / upstream tools.** The embedded MCP server can now answer
   "who exits where, over which path, how fast", not only per-host traffic:
   - `top_asns`: network-wide top remote ASNs over up to 72h, every ASN counted
     (from the 5-min per-interface timeline, no per-host sampling), each split
     per upstream interface and annotated with how the RIB reaches it (dominant
     transit, shortest AS-path). `exclude_upstream=grix` keeps only transit
-    traffic. The 72h cap is because the scan reads about 2M rows per day
-    (~7s warm per 24h on the production database).
+    traffic. The original 72h cap (the timeline scan reads about 2M rows per
+    day, ~7s warm per 24h) is now 720h via the daily ASN × upstream rollup above.
   - `upstream_traffic`: per-upstream average and peak-minute bits/s, share of
     total, and the top ASNs carried on each (ASN split since the daily reset).
   - `route_lookup`: every router path to an IP or prefix (active/candidate,

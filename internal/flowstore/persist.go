@@ -535,10 +535,23 @@ func writeTCPFlags(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 // (timeline is cheap — keep it longer). Negative retention = keep forever.
 // flowstore_asn_meta is intentionally never pruned.
 func (s *Store) prune() error {
+	s.pruneTimeline()
+	s.pruneDetail()
+	return nil
+}
+
+// pruneTimeline prunes the 5-min timeline tables (timeline_retention_days).
+// flowstore_timeline_iface must be rolled by rollupASNIface first.
+func (s *Store) pruneTimeline() {
 	s.pruneTables(s.limits.TimelineRetentionDays, []string{
 		"flowstore_timeline",
 		"flowstore_timeline_iface",
 	})
+}
+
+// pruneDetail prunes the 30-min detail tables (retention_days); they must be
+// rolled by rollupDaily first.
+func (s *Store) pruneDetail() {
 	s.pruneTables(s.limits.RetentionDays, []string{
 		"flowstore_top_ips",
 		"flowstore_top_prefixes",
@@ -547,7 +560,6 @@ func (s *Store) prune() error {
 		"flowstore_ports",
 		"flowstore_tcp_flags",
 	})
-	return nil
 }
 
 func (s *Store) pruneTables(retentionDays int, tables []string) {

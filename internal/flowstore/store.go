@@ -73,6 +73,12 @@ type Settings struct {
 	MaxTrackedIPs         int // unique IP pairs tracked in RAM per bucket
 	MaxTrackedPrefixes    int
 	MaxTrackedPorts       int
+	// DailyASNIfaceMinShare folds, per rolled day, every (ASN, dir, iface) row
+	// carrying less than this fraction of the day's total bytes into one
+	// "others" row per (dir, iface) in flowstore_daily_asn_iface. Totals stay
+	// exact; only the tail ASNs' identities are dropped. 0 = default (1e-6),
+	// negative = keep every ASN.
+	DailyASNIfaceMinShare float64
 	// Rows per write transaction for the detail flush, the daily rollup and
 	// the prunes (storage.write_batch_rows). Negative = unbatched.
 	WriteBatchRows int
@@ -91,6 +97,7 @@ func DefaultSettings() Settings {
 		MaxTrackedIPs:         10000,
 		MaxTrackedPrefixes:    1000,
 		MaxTrackedPorts:       500,
+		DailyASNIfaceMinShare: 1e-6,
 		WriteBatchRows:        sqlite.DefaultWriteBatchRows,
 	}
 }
@@ -113,6 +120,9 @@ func (st Settings) withDefaults() Settings {
 	def(&st.MaxTrackedIPs, d.MaxTrackedIPs)
 	def(&st.MaxTrackedPrefixes, d.MaxTrackedPrefixes)
 	def(&st.MaxTrackedPorts, d.MaxTrackedPorts)
+	if st.DailyASNIfaceMinShare == 0 {
+		st.DailyASNIfaceMinShare = d.DailyASNIfaceMinShare
+	}
 	def(&st.WriteBatchRows, d.WriteBatchRows)
 	return st
 }
@@ -258,6 +268,9 @@ func Init(
 	if err := initRollupSchema(db); err != nil {
 		return err
 	}
+	if err := initASNIfaceRollupSchema(db); err != nil {
+		return err
+	}
 
 	if dir == nil {
 		dir = flowdir.New(nil, myNets)
@@ -289,12 +302,27 @@ func Init(
 // loop() so a long catch-up — several days of backlog, millions of rows in
 // batches — never delays the 5-min / 30-min flushes, and it no longer blocks
 // startup the way the synchronous startup rollup did.
+//
+// The ASN×iface rollup is also retried hourly (same goroutine, so never
+// concurrently): the 24h tick is relative to process start, so without it
+// yesterday could stay un-rolled for most of a day and every multi-day
+// top_asns query would scan that day from the 5-min timeline. When there is
+// nothing to roll it costs a MIN(ts) and a few hundred marker lookups.
 func (s *Store) maintainLoop() {
 	s.rollupAndPrune()
-	t := time.NewTicker(24 * time.Hour)
-	defer t.Stop()
-	for range t.C {
-		s.rollupAndPrune()
+	daily := time.NewTicker(24 * time.Hour)
+	hourly := time.NewTicker(time.Hour)
+	defer daily.Stop()
+	defer hourly.Stop()
+	for {
+		select {
+		case <-daily.C:
+			s.rollupAndPrune()
+		case <-hourly.C:
+			if err := s.rollupASNIface(); err != nil {
+				log.Printf("[flowstore] asn×iface rollup: %v", err)
+			}
+		}
 	}
 }
 
@@ -305,13 +333,21 @@ func (s *Store) maintainLoop() {
 // margin, so retrying next run is safe.
 func (s *Store) rollupAndPrune() {
 	start := time.Now()
+	// Each source is pruned only if its own rollup succeeded: the detail
+	// tables feed rollupDaily, flowstore_timeline_iface feeds rollupASNIface.
 	if err := s.rollupDaily(); err != nil {
 		log.Printf("[flowstore] rollup failed, skipping detail prune this run: %v", err)
-	} else if err := s.prune(); err != nil {
-		log.Printf("[flowstore] prune: %v", err)
+	} else {
+		s.pruneDetail()
+	}
+	if err := s.rollupASNIface(); err != nil {
+		log.Printf("[flowstore] asn×iface rollup failed, skipping timeline prune this run: %v", err)
+	} else {
+		s.pruneTimeline()
 	}
 	// Daily-table prune is independent of the detail/rollup state.
 	s.pruneDaily()
+	s.pruneASNIface()
 	log.Printf("[flowstore] rollup+prune done in %s", time.Since(start).Round(time.Second))
 }
 

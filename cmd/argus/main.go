@@ -421,6 +421,7 @@ func main() {
 		MaxTrackedIPs:         cfg.Flowstore.MaxTrackedIPs,
 		MaxTrackedPrefixes:    cfg.Flowstore.MaxTrackedPrefixes,
 		MaxTrackedPorts:       cfg.Flowstore.MaxTrackedPorts,
+		DailyASNIfaceMinShare: cfg.Flowstore.DailyASNIfaceMinShare,
 		WriteBatchRows:        cfg.Storage.WriteBatchRows,
 	}
 	var flowRanger cidranger.Ranger

@@ -123,7 +123,7 @@ func TestFlushDetailBatchedCommits(t *testing.T) {
 	db := openTestDB(t)
 	s := &Store{db: db, limits: Settings{WriteBatchRows: 4}.withDefaults(),
 		details: make(map[detailKey]*detailAccum)}
-	ts := (time.Now().Unix() / 1800) * 1800
+	ts := (time.Now().Unix()/1800)*1800 - 1800 // a closed bucket: the open one is kept
 	for asn := uint32(1); asn <= 30; asn++ {
 		ha := &detailAccum{
 			ips:     map[ipKey]*ipCounter{{peerIP: "192.0.2.1", localIP: "10.0.0.1", proto: 6, dstPort: 443}: {country: "GR", counter: counter{bytes: 10, packets: 1, flows: 1}}},

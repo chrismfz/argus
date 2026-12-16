@@ -147,11 +147,11 @@ func (b *FlowEnricher) enrichAndFeed(batch []*FlowRecord) {
 				OutputInterface:     rec.OutputInterface,
 				InputInterfaceName:  rec.InputInterfaceName,
 				OutputInterfaceName: rec.OutputInterfaceName,
+				DurSec:              flowDurSec(rec),
 			})
 		}
 	}
 
-	// ── FlowStore tap ──────────────────────────────────────────────────────
 	// ── FlowStore tap ──────────────────────────────────────────────────────
 	if flowstore.Global != nil {
 		for _, rec := range batch {
@@ -174,6 +174,7 @@ func (b *FlowEnricher) enrichAndFeed(batch []*FlowRecord) {
 				DstPort:             rec.DstPort,
 				Bytes:               rec.Bytes,
 				Packets:             rec.Packets,
+				DurSec:              flowDurSec(rec),
 			})
 		}
 	}
@@ -240,6 +241,18 @@ func (b *FlowEnricher) enrichAndFeed(batch []*FlowRecord) {
 
 	// ── Raw debug tap ──────────────────────────────────────────────────────
 	// (RawTap is fed in main.go from the raw NetFlow map, before conversion)
+}
+
+// flowDurSec is how long a record covered by the router's own clock
+// (end − start), used to spread its bytes over time; 0 when unknown.
+func flowDurSec(rec *FlowRecord) int64 {
+	if rec.TimestampStart.IsZero() || rec.TimestampEnd.IsZero() {
+		return 0
+	}
+	if d := rec.TimestampEnd.Unix() - rec.TimestampStart.Unix(); d > 0 {
+		return d
+	}
+	return 0
 }
 
 func (b *FlowEnricher) enrichBGP(rec *FlowRecord) {

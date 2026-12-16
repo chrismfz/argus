@@ -625,7 +625,10 @@ traffic is steady is your leak.
   interface, so totals stay exact (~8k rows/day instead of ~53k). Kept for
   `daily_retention_days`; it is what lets the MCP `top_asns` tool answer 30-day
   windows in under a second
-- `telemetry_*_buckets` — per-minute global/ASN/interface time series
+- `telemetry_*_buckets` — per-minute global/ASN/interface time series. A flow
+  record's bytes are spread over the minutes it covered (here and in the
+  flowstore 5-min timeline), up to `ingest.spread_max_minutes` (default 30;
+  set it ≥ the router's active flow timeout, 1 = book in the arrival minute)
 - `mail_egress_buckets` / `mail_egress_senders` — outbound mail per sender
   (5-min buckets, `retention.mail_egress` default 30d) and the per-sender memory
   (pruned when idle for `retention.mail_egress_senders`, default 365d)

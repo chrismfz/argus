@@ -144,17 +144,61 @@ func initSchema(db *sql.DB) error {
 
 // ── flush5m ───────────────────────────────────────────────────────────────────
 
-// flush5m drains the timeline accumulator and writes it to SQLite.
-// Also writes ASN meta deltas. Called every 5 minutes.
+// flush5m writes the 5-min timeline buckets that have closed (the current
+// one stays in memory until its own flush) and the ASN meta deltas. Called on
+// each 5-min boundary. The timeline goes through sqlite.BatchWriter in
+// storage.write_batch_rows transactions; a failed batch loses its own rows
+// (logged), as a failed single transaction used to lose them all.
 func (s *Store) flush5m() error {
+	cutoff := time.Now().Unix() - 300 // buckets with ts <= cutoff have ended
 	s.mu.Lock()
-	tl := s.tl
+	tl := make(map[tlKey]*tlVal)
+	for k, v := range s.tl {
+		if k.ts <= cutoff {
+			tl[k] = v
+			delete(s.tl, k)
+		}
+	}
 	deltas := s.drainMetaDeltas()
-	s.tl = make(map[tlKey]*tlVal)
 	s.mu.Unlock()
 
 	if len(tl) == 0 && len(deltas) == 0 {
 		return nil
+	}
+
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	tlW := sqlite.NewBatchWriter(s.db, `
+		INSERT INTO flowstore_timeline
+			(ts, asn, asn_name, dir, bytes, packets, flows)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir) DO UPDATE SET
+			asn_name = CASE WHEN excluded.asn_name != '' THEN excluded.asn_name ELSE asn_name END,
+			bytes    = bytes   + excluded.bytes,
+			packets  = packets + excluded.packets,
+			flows    = flows   + excluded.flows
+	`, s.limits.WriteBatchRows)
+	ifW := sqlite.NewBatchWriter(s.db, `
+		INSERT INTO flowstore_timeline_iface
+			(ts, asn, dir, iface, bytes)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, iface) DO UPDATE SET
+			bytes = bytes + excluded.bytes
+	`, s.limits.WriteBatchRows)
+	for k, v := range tl {
+		keep(tlW.Add(k.ts, k.asn, v.asnName, k.dir, v.bytes, v.packets, v.flows))
+		for iface, b := range v.ifaces {
+			keep(ifW.Add(k.ts, k.asn, k.dir, iface, b))
+		}
+	}
+	keep(tlW.Flush())
+	keep(ifW.Flush())
+	if firstErr != nil {
+		log.Printf("[flowstore] flush5m timeline: %v", firstErr)
 	}
 
 	tx, err := s.db.Begin()
@@ -162,42 +206,6 @@ func (s *Store) flush5m() error {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-
-	// Timeline rows.
-	tlStmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_timeline
-			(ts, asn, asn_name, dir, bytes, packets, flows)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer tlStmt.Close()
-
-	// Interface-split rows.
-	ifStmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_timeline_iface
-			(ts, asn, dir, iface, bytes)
-		VALUES (?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer ifStmt.Close()
-
-	for k, v := range tl {
-		if _, err := tlStmt.Exec(
-			k.ts, k.asn, v.asnName, k.dir,
-			v.bytes, v.packets, v.flows,
-		); err != nil {
-			log.Printf("[flowstore] flush5m timeline row: %v", err)
-		}
-		for iface, b := range v.ifaces {
-			if _, err := ifStmt.Exec(k.ts, k.asn, k.dir, iface, b); err != nil {
-				log.Printf("[flowstore] flush5m iface row: %v", err)
-			}
-		}
-	}
 
 	// ASN meta — upsert with delta bytes using SQLite's ON CONFLICT.
 	metaStmt, err := tx.Prepare(`
@@ -256,12 +264,19 @@ func (s *Store) drainMetaDeltas() map[uint32]metaDelta {
 
 // ── flushDetail ───────────────────────────────────────────────────────────────
 
-// flushDetail drains the 30-min detail accumulators and writes top-N records
-// to the detail tables. Called every 30 minutes.
+// flushDetail writes the 30-min detail buckets that have closed (top-N per
+// table) and keeps the current one in memory, so each bucket is normally
+// written once and its top-N caps hold. Called on each 30-min boundary.
 func (s *Store) flushDetail() error {
+	cutoff := time.Now().Unix() - 1800 // buckets with ts <= cutoff have ended
 	s.mu.Lock()
-	details := s.details
-	s.details = make(map[detailKey]*detailAccum)
+	details := make(map[detailKey]*detailAccum)
+	for k, v := range s.details {
+		if k.ts <= cutoff {
+			details[k] = v
+			delete(s.details, k)
+		}
+	}
 	s.mu.Unlock()
 
 	if len(details) == 0 {
@@ -364,9 +379,12 @@ func writeTopIPs(tx *sql.Tx, hk detailKey, ha *detailAccum, limit int) error {
 		entries = entries[:limit]
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_top_ips
+		INSERT INTO flowstore_top_ips
 			(ts, asn, dir, peer_ip, local_ip, proto, dst_port, country, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, peer_ip, local_ip, proto, dst_port) DO UPDATE SET
+			country = CASE WHEN excluded.country != '' THEN excluded.country ELSE country END,
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -405,9 +423,11 @@ func writeTopPrefixes(tx *sql.Tx, hk detailKey, ha *detailAccum, limit int) erro
 		entries = entries[:limit]
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_top_prefixes
+		INSERT INTO flowstore_top_prefixes
 			(ts, asn, dir, prefix, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, prefix) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -429,9 +449,11 @@ func writeProto(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 		return nil
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_proto
+		INSERT INTO flowstore_proto
 			(ts, asn, dir, proto, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, proto) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -453,9 +475,11 @@ func writeCountry(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 		return nil
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_country
+		INSERT INTO flowstore_country
 			(ts, asn, dir, country, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, country) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -492,9 +516,11 @@ func writePorts(tx *sql.Tx, hk detailKey, ha *detailAccum, limit int) error {
 		entries = entries[:limit]
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_ports
+		INSERT INTO flowstore_ports
 			(ts, asn, dir, dst_port, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, dst_port) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -516,9 +542,17 @@ func writeTCPFlags(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 		return nil
 	}
 	_, err := tx.Exec(`
-		INSERT OR REPLACE INTO flowstore_tcp_flags
+		INSERT INTO flowstore_tcp_flags
 			(ts, asn, dir, tcp_flows, syn_count, ack_count, rst_count, fin_count, psh_count, urg_count)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir) DO UPDATE SET
+			tcp_flows = tcp_flows + excluded.tcp_flows,
+			syn_count = syn_count + excluded.syn_count,
+			ack_count = ack_count + excluded.ack_count,
+			rst_count = rst_count + excluded.rst_count,
+			fin_count = fin_count + excluded.fin_count,
+			psh_count = psh_count + excluded.psh_count,
+			urg_count = urg_count + excluded.urg_count
 	`,
 		hk.ts, hk.asn, hk.dir,
 		ha.tcpFlows,

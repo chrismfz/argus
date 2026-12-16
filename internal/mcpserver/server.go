@@ -41,6 +41,23 @@ type Tools struct {
 	Interfaces func() (any, error)
 	// FlowSearch: raw 5-tuple flow-log query (nil when flowlog is disabled).
 	FlowSearch func(f FlowQuery) (any, error)
+
+	// ── routing / upstream (routing_tools.go) ──
+
+	// TopASNs: network-wide top remote ASNs with per-upstream split + RIB path.
+	TopASNs func(q TopASNQuery) (any, error)
+	// UpstreamTraffic: per-upstream load (avg/peak bps, share) + top ASNs on each.
+	UpstreamTraffic func(minutes, top int) (any, error)
+	// RouteLookup: all router paths for an IP/prefix, optionally RTT per upstream.
+	RouteLookup func(target string, probe bool) (any, error)
+	// ASNRoutes: prefixes an origin ASN announces + best path per prefix.
+	ASNRoutes func(asn uint32, limit int) (any, error)
+	// TransitOverview: top inbound ASNs joined with the RIB transit labels.
+	TransitOverview func() (any, error)
+	// BGPSessions: current router BGP session states.
+	BGPSessions func() (any, error)
+	// BGPEvents: BGP session event history.
+	BGPEvents func(limit int, session string) (any, error)
 }
 
 // FlowQuery mirrors the flow-log filter in primitives, so this package need not
@@ -87,13 +104,14 @@ func New(deps Deps) *Handler {
 	}
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "argus-mcp",
-		Title:   "argus flow telemetry (read-only)",
+		Title:   "argus flow telemetry + routing (read-only)",
 		Version: deps.Version,
 	}, &mcp.ServerOptions{
 		Instructions: instructions,
 		HasTools:     true,
 	})
 	registerTools(srv, deps.Tools)
+	registerRoutingTools(srv, deps.Tools)
 
 	return &Handler{
 		http: mcp.NewStreamableHTTPHandler(
@@ -135,6 +153,16 @@ Orientation:
 - interfaces: live per-interface throughput via SNMP (the LibreNMS-equivalent).
 - flow_search: raw 5-tuple flow-log lookup ("what did X do at 03:00") — only
   when the optional flow log is enabled.
+
+Routing / upstreams (who exits where, over which path, how fast):
+- top_asns: network-wide top remote ASNs over up to 72h, split per upstream
+  interface, with how the RIB reaches each (transit, AS-path). exclude_upstream=grix
+  leaves only transit traffic — the starting point for upstream/peering choices.
+- upstream_traffic: per-upstream load (avg/peak bps, share) and who rides on it.
+- route_lookup(target, probe): every router path to an IP/prefix; probe=true
+  pings it from each upstream to compare RTT.
+- asn_routes(asn): an origin's prefixes and best paths. transit_overview: the
+  last hour's top ASNs per transit. bgp_sessions / bgp_events: session health.
 
 host_traffic / top_local_talkers are derived from the per-ASN top-N detail
 (dominant peers/ports, not billing-grade totals) and served-egress rows carry

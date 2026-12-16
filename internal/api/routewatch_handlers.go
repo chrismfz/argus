@@ -67,16 +67,25 @@ func handleRouteWatchStatus(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusServiceUnavailable, "RIB watcher not ready")
 		return
 	}
+	result, hit := routeWatchStatus()
+	if hit {
+		w.Header().Set("X-Cache", "HIT")
+	} else {
+		w.Header().Set("X-Cache", "MISS")
+	}
+	jsonOK(w, result)
+}
 
+// routeWatchStatus returns the (2-minute cached) route-watch overview and
+// whether it came from cache. RIB must be non-nil. Shared by the HTTP handler
+// and the MCP transit_overview tool.
+func routeWatchStatus() (map[string]interface{}, bool) {
 	rwCacheMu.RLock()
 	cached, cacheAge := rwCachedResult, time.Since(rwCachedAt)
 	rwCacheMu.RUnlock()
 	if cached != nil && cacheAge < rwCacheTTL {
-		w.Header().Set("X-Cache", "HIT")
-		jsonOK(w, cached)
-		return
+		return cached, true
 	}
-	w.Header().Set("X-Cache", "MISS")
 
 	// 1. Top 30 inbound ASNs from last hour.
 	var topIn []telemetry.ASNStat
@@ -179,7 +188,7 @@ func handleRouteWatchStatus(w http.ResponseWriter, r *http.Request) {
 	rwCachedAt = time.Now()
 	rwCacheMu.Unlock()
 
-	jsonOK(w, result)
+	return result, false
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────

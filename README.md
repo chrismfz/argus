@@ -564,7 +564,7 @@ All endpoints require `Authorization: Bearer <token>` header and source IP in `a
 | `/debug/flows` | GET | Live flow debug page |
 | `/debug/rawflows` | GET | Raw NetFlow field inspector |
 | `/debug/memstats` | GET | Memory census: Go runtime stats, process RSS, per-component element counts |
-| `/mcp` | POST | Embedded read-only MCP server (host_traffic, top_local_talkers, infoip, interfaces, flow_search); bearer/allow_ips auth. Disable with `api.mcp_enabled: false` |
+| `/mcp` | POST | Embedded read-only MCP server (host_traffic, top_local_talkers, infoip, interfaces, flow_search; routing: top_asns, upstream_traffic, route_lookup, asn_routes, transit_overview, bgp_sessions, bgp_events); bearer/allow_ips auth. Disable with `api.mcp_enabled: false` |
 
 ---
 

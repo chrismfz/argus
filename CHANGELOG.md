@@ -8,6 +8,26 @@ Every behavior-changing PR must add an entry under **Unreleased**.
 ## [Unreleased]
 
 ### Added
+- **MCP routing / upstream tools.** The embedded MCP server can now answer
+  "who exits where, over which path, how fast", not only per-host traffic:
+  - `top_asns`: network-wide top remote ASNs over up to 72h, every ASN counted
+    (from the 5-min per-interface timeline, no per-host sampling), each split
+    per upstream interface and annotated with how the RIB reaches it (dominant
+    transit, shortest AS-path). `exclude_upstream=grix` keeps only transit
+    traffic. The 72h cap is because the scan reads about 2M rows per day
+    (~7s warm per 24h on the production database).
+  - `upstream_traffic`: per-upstream average and peak-minute bits/s, share of
+    total, and the top ASNs carried on each (ASN split since the daily reset).
+  - `route_lookup`: every router path to an IP or prefix (active/candidate,
+    AS-path, local-pref, MED, communities). `probe=true` pings the IP from each
+    upstream's local peering address and reports RTT/loss per path and the
+    fastest one; this is the only tool that sends anything (3 ICMP packets per
+    upstream, from the router).
+  - `asn_routes`, `transit_overview`, `bgp_sessions`, `bgp_events`: an origin's
+    prefixes and best paths, the route-watch overview, and BGP session state
+    and history.
+  The `/routewatch/status` and `/bgp/sessions` handlers now share their logic
+  with the MCP tools (no response change).
 - **`exclude_src_countries` rule condition.** A rule can now skip sources by
   GeoIP country (ISO codes, e.g. `[GR]`). The lookup is local and cached per
   source per evaluation. A source with no known country, or a missing GeoIP

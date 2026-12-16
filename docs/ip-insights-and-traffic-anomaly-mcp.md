@@ -214,8 +214,10 @@ Out of argus's scope but part of the same lesson, to be raised as separate `cfm`
 > holds an api token, so this is one fewer secret to manage and still exactly
 > what cfm-web's `FleetMcpClient` presents. Kill switch: `api.mcp_enabled:false`.
 > Tools shipped: `host_traffic`, `top_local_talkers`, `infoip`, `interfaces`,
-> `flow_search`. `bgp_status`/`blackhole_*` and a light `whats_wrong` remain
-> follow-ups.
+> `flow_search`. Routing/upstream tools (`internal/mcpserver/routing_tools.go`,
+> closures in `internal/api/mcp_routing.go`): `top_asns`, `upstream_traffic`,
+> `route_lookup`, `asn_routes`, `transit_overview`, `bgp_sessions`, `bgp_events`.
+> `blackhole_*` and a light `whats_wrong` remain follow-ups.
 
 ### 4.3 argus embedded MCP server (`internal/mcpserver`, new)
 

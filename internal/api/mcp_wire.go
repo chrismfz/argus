@@ -51,6 +51,13 @@ func registerMCPServer(mux *http.ServeMux) {
 
 // mcpTools builds the read-only tool closures over the api globals.
 func mcpTools() mcpserver.Tools {
+	t := baseMCPTools()
+	mcpRoutingTools(&t)
+	return t
+}
+
+// baseMCPTools is the flow-telemetry tool set (routing tools: mcp_routing.go).
+func baseMCPTools() mcpserver.Tools {
 	return mcpserver.Tools{
 		HostTraffic: func(ip string, hours, top int) (any, error) {
 			if DB == nil {

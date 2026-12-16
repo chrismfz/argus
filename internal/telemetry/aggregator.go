@@ -367,6 +367,14 @@ func (a *Aggregator) ResetAccumulators() {
 	a.lastReset = time.Now()
 }
 
+// AccumulatorsSince reports when the reset-scoped accumulators (pairs, hosts,
+// ports, ASN→interface split) last started — normally local midnight.
+func (a *Aggregator) AccumulatorsSince() time.Time {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.lastReset
+}
+
 // ── Query methods ─────────────────────────────────────────────────────────────
 
 func (a *Aggregator) QueryTimeSeries(minutes int) []MinuteBucket {

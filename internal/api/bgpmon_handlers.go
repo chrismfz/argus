@@ -28,6 +28,17 @@ import (
 //	  "sessions":   [ ...SessionStatus... ]
 //	}
 func handleBGPSessions(w http.ResponseWriter, r *http.Request) {
+	res, err := bgpSessionsSnapshot()
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonOK(w, res)
+}
+
+// bgpSessionsSnapshot builds the /bgp/sessions body. Shared with the MCP
+// bgp_sessions tool.
+func bgpSessionsSnapshot() (map[string]interface{}, error) {
 	var sessions []bgpstate.SessionStatus
 	var reachable bool
 	var lastPoll int64
@@ -36,30 +47,26 @@ func handleBGPSessions(w http.ResponseWriter, r *http.Request) {
 		sessions = BGPMon.Sessions()
 		reachable = BGPMon.Reachable()
 		lastPoll = BGPMon.LastPoll()
-	} else {
+	} else if DB != nil {
 		// BGPMon not started (RouterOS unavailable at startup).
 		// Return whatever is in the DB from a previous run.
-		if DB != nil {
-			var err error
-			sessions, err = bgpmon.ListSessionStates(DB)
-			if err != nil {
-				jsonErr(w, http.StatusInternalServerError, err.Error())
-				return
-			}
+		var err error
+		sessions, err = bgpmon.ListSessionStates(DB)
+		if err != nil {
+			return nil, err
 		}
-		reachable = false
 	}
 
 	if sessions == nil {
 		sessions = []bgpstate.SessionStatus{}
 	}
 
-	jsonOK(w, map[string]interface{}{
+	return map[string]interface{}{
 		"reachable": reachable,
 		"last_poll": lastPoll,
 		"summary":   bgpstate.Summarise(sessions),
 		"sessions":  sessions,
-	})
+	}, nil
 }
 
 // ── GET /bgp/events ──────────────────────────────────────────────────────────

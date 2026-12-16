@@ -618,7 +618,7 @@ traffic is steady is your leak.
   upstream interface), rolled from the 5-min per-interface timeline before it is
   pruned (every ASN, no top-N; backfilled at startup from whatever whole days
   the timeline still holds). Kept for `daily_retention_days`; it is what lets the
-  MCP `top_asns` tool answer 30-day windows in milliseconds
+  MCP `top_asns` tool answer 30-day windows in a few seconds (~1.5M rows)
 - `telemetry_*_buckets` — per-minute global/ASN/interface time series
 - `mail_egress_buckets` / `mail_egress_senders` — outbound mail per sender
   (5-min buckets, `retention.mail_egress` default 30d) and the per-sender memory

@@ -21,8 +21,10 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   partial edges / not-yet-rolled days from the 5-min timeline (same result
   shape). The MCP `top_asns` cap goes from 72h to 720h; windows above 48h are
   the last ceil(hours/24) **complete UTC days** ending today 00:00 UTC, served
-  from the rollup alone, so a 30-day query takes milliseconds instead of
-  scanning ~60M timeline rows. The timeline prune is now skipped for a run if
+  from the rollup alone and clamped to the oldest whole day held (the reply's
+  `window_note` says when): a 30-day query reads ~1.5M rollup rows in ~3.5s on
+  production instead of ~60M timeline rows (~7s per day). `gb_per_day` and
+  `hours` now use the actual window length. The timeline prune is now skipped for a run if
   this rollup failed (the detail prune stays gated on the detail rollup only).
 - **MCP routing / upstream tools.** The embedded MCP server can now answer
   "who exits where, over which path, how fast", not only per-host traffic:
@@ -30,8 +32,8 @@ Every behavior-changing PR must add an entry under **Unreleased**.
     (from the 5-min per-interface timeline, no per-host sampling), each split
     per upstream interface and annotated with how the RIB reaches it (dominant
     transit, shortest AS-path). `exclude_upstream=grix` keeps only transit
-    traffic. The 72h cap is because the scan reads about 2M rows per day
-    (~7s warm per 24h on the production database).
+    traffic. The original 72h cap (the timeline scan reads about 2M rows per
+    day, ~7s warm per 24h) is now 720h via the daily ASN × upstream rollup above.
   - `upstream_traffic`: per-upstream average and peak-minute bits/s, share of
     total, and the top ASNs carried on each (ASN split since the daily reset).
   - `route_lookup`: every router path to an IP or prefix (active/candidate,

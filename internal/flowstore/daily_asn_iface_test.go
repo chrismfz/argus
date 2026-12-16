@@ -203,3 +203,27 @@ func TestPlanSplitSources(t *testing.T) {
 		t.Fatalf("no rollup: %+v", got)
 	}
 }
+
+func TestASNIfaceOldestWholeDay(t *testing.T) {
+	db := openRollupDB(t)
+	ctx := context.Background()
+	const D = daySeconds
+	if _, ok, err := ASNIfaceOldestWholeDay(ctx, db); err != nil || ok {
+		t.Fatalf("empty DB: ok=%v err=%v", ok, err)
+	}
+	// Timeline starts mid-day 10: day 10 is partial, day 11 is the first whole day.
+	insIfaceRow(t, db, 10*D+3600, 1, "in", "x", 1)
+	if d, ok, _ := ASNIfaceOldestWholeDay(ctx, db); !ok || d != 11*D {
+		t.Fatalf("timeline only: %d %v", d, ok)
+	}
+	// Timeline starting exactly at midnight makes that day whole.
+	insIfaceRow(t, db, 10*D, 1, "in", "x", 1)
+	if d, _, _ := ASNIfaceOldestWholeDay(ctx, db); d != 10*D {
+		t.Fatalf("midnight start: %d", d)
+	}
+	// An older rolled day wins.
+	db.Exec(`INSERT INTO flowstore_daily_asn_iface_done (day) VALUES (?)`, 3*D)
+	if d, _, _ := ASNIfaceOldestWholeDay(ctx, db); d != 3*D {
+		t.Fatalf("rolled: %d", d)
+	}
+}

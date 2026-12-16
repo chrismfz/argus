@@ -100,8 +100,8 @@ type mcpTopASN struct {
 
 // mcpTopASNsWholeDaysAbove is the window (hours) above which top_asns reports
 // whole UTC days: the last ceil(hours/24) complete days, ending today 00:00
-// UTC. Those are served entirely from the daily ASN×iface rollup (milliseconds
-// for a month), whereas a "now minus N hours" window always needs one full
+// UTC. Those are served entirely from the daily ASN×iface rollup (~3.5s for
+// a month, ~53k rows/day), whereas a "now minus N hours" window always needs one full
 // day's worth of 5-min timeline for its two partial edge days (~2M rows, ~7s).
 // Complete days also avoid weighting the result toward one time of day.
 const mcpTopASNsWholeDaysAbove = 48
@@ -139,6 +139,19 @@ func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), mcpTopASNsDeadline)
 	defer cancel()
+
+	// Whole-day windows start no earlier than the oldest whole day held: an
+	// older start would only add a partly pruned timeline day (incomplete, and
+	// a ~2M-row scan). Until the rollup has a month of history this shortens a
+	// 720h request; the reply says so.
+	windowNote := ""
+	if hours > mcpTopASNsWholeDaysAbove {
+		if oldest, ok, err := flowstore.ASNIfaceOldestWholeDay(ctx, DB); err == nil && ok && oldest > since && oldest < until {
+			windowNote = fmt.Sprintf("asked for %d days but only %d whole days are held (rollup + timeline); the window starts at the oldest one",
+				(until-since)/86400, (until-oldest)/86400)
+			since = oldest
+		}
+	}
 	res, err := flowstore.QueryASNUpstreamSplit(ctx, DB, since, until, top, q.Dir, q.ExcludeUpstream)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -154,7 +167,8 @@ func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 	case "out":
 		rankedTotal = res.TotalOut
 	}
-	dayFactor := 24.0 / float64(hours)
+	windowHours := float64(until-since) / 3600 // after whole-day snapping/clamping
+	dayFactor := 24.0 / windowHours
 
 	var hints map[uint32]*mcpRouteHint
 	if q.WithPaths && RIB != nil {
@@ -207,17 +221,21 @@ func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 		})
 	}
 
-	return map[string]any{
-		"since": res.Since, "until": res.Until, "hours": hours, "dir": q.Dir,
+	reply := map[string]any{
+		"since": res.Since, "until": res.Until, "hours": round2(windowHours), "dir": q.Dir,
 		"exclude_upstream": q.ExcludeUpstream,
 		"total_in":         res.TotalIn, "total_out": res.TotalOut,
 		"excluded_in": res.ExcludedIn, "excluded_out": res.ExcludedOut,
 		"per_upstream": perUp,
 		"asn_count":    res.ASNCount,
 		"asns":         out,
-		"note": "bytes come from the 5-min per-interface flow timeline (every ASN counted, as exported by the router). " +
+		"note": "bytes come from the 5-min per-interface flow timeline and its daily rollup (every ASN counted, as exported by the router). " +
 			"route = how the RIB's best paths reach the ASN's prefixes today; transit labels come from pathfinder.transit_asn_map.",
-	}, nil
+	}
+	if windowNote != "" {
+		reply["window_note"] = windowNote
+	}
+	return reply, nil
 }
 
 // ribRouteHints makes one pass over the RIB snapshot and, for each wanted

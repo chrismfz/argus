@@ -210,3 +210,31 @@ func planSplitSources(since, until int64, rolled []int64) []splitSource {
 	}
 	return out
 }
+
+// ASNIfaceOldestWholeDay returns the start of the oldest UTC day the upstream
+// split can answer completely: the oldest rolled day, or the first whole day
+// still in flowstore_timeline_iface, whichever is older. ok is false when
+// neither holds anything. Days before it are gone (pruned or never recorded);
+// days partly before it would be read from a partly pruned timeline day, which
+// is both incomplete and slow, so whole-day callers clamp their window to it.
+func ASNIfaceOldestWholeDay(ctx context.Context, db *sql.DB) (day int64, ok bool, err error) {
+	var rolled, minTS sql.NullInt64
+	// A missing rollup table (older schema) just means "nothing rolled".
+	if e := db.QueryRowContext(ctx, `SELECT MIN(day) FROM flowstore_daily_asn_iface_done`).Scan(&rolled); e != nil && ctx.Err() != nil {
+		return 0, false, ctx.Err()
+	}
+	if err := db.QueryRowContext(ctx, `SELECT MIN(ts) FROM flowstore_timeline_iface`).Scan(&minTS); err != nil {
+		return 0, false, err
+	}
+	if minTS.Valid {
+		day = dayStart(minTS.Int64)
+		if day < minTS.Int64 {
+			day += daySeconds
+		}
+		ok = true
+	}
+	if rolled.Valid && (!ok || rolled.Int64 < day) {
+		day, ok = rolled.Int64, true
+	}
+	return day, ok, nil
+}

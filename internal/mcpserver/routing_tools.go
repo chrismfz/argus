@@ -53,7 +53,7 @@ func registerRoutingTools(srv *mcp.Server, t Tools) {
 // ── top_asns ──────────────────────────────────────────────────────────────────
 
 type topASNsInput struct {
-	Hours           int    `json:"hours,omitempty" jsonschema:"look-back window in hours; default 24, max 72 (the scan reads ~2M rows per day, ~7s warm per 24h)"`
+	Hours           int    `json:"hours,omitempty" jsonschema:"look-back window in hours; default 24, max 720 (30 days). Above 48 the window becomes the last ceil(hours/24) complete UTC days (ending today 00:00 UTC), read from a daily rollup in milliseconds — use 720 for transit/peering decisions; up to 48 it is exactly now minus hours, scanned from the 5-min timeline (~7s per 24h)"`
 	Top             int    `json:"top,omitempty" jsonschema:"how many remote ASNs to return; default 30, max 200"`
 	Dir             string `json:"dir,omitempty" jsonschema:"rank by: in, out or both (default both)"`
 	ExcludeUpstream string `json:"exclude_upstream,omitempty" jsonschema:"drop bytes carried on upstream interfaces whose name contains this (case-insensitive), e.g. grix to see only transit traffic"`

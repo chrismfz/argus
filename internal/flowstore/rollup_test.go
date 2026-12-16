@@ -23,6 +23,9 @@ func openRollupDB(t *testing.T) *sql.DB {
 	if err := initRollupSchema(db); err != nil {
 		t.Fatalf("initRollupSchema: %v", err)
 	}
+	if err := initASNIfaceRollupSchema(db); err != nil {
+		t.Fatalf("initASNIfaceRollupSchema: %v", err)
+	}
 	t.Cleanup(func() { db.Close() })
 	return db
 }

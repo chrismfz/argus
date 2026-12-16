@@ -1,0 +1,205 @@
+package flowstore
+
+import (
+	"context"
+	"database/sql"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func asnIfaceBytes(t *testing.T, db *sql.DB, day int64, asn uint32, dir, iface string) int64 {
+	t.Helper()
+	var b int64
+	err := db.QueryRow(`SELECT bytes FROM flowstore_daily_asn_iface
+		WHERE day=? AND asn=? AND dir=? AND iface=?`, day, asn, dir, iface).Scan(&b)
+	if err != nil {
+		t.Fatalf("rollup row day=%d asn=%d %s %s: %v", day, asn, dir, iface, err)
+	}
+	return b
+}
+
+func countQ(t *testing.T, db *sql.DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	return n
+}
+
+func TestRollupASNIfaceIdempotent(t *testing.T) {
+	db := openRollupDB(t)
+	s := &Store{db: db, limits: Settings{}.withDefaults()}
+
+	today := dayStart(time.Now().UTC().Unix())
+	d1, d2 := today-2*daySeconds, today-daySeconds
+	// The oldest timeline row is mid-day on d0: d0's start is "already pruned",
+	// so it must not be rolled as if complete.
+	d0 := today - 3*daySeconds
+	insIfaceRow(t, db, d0+3600, 6799, "out", "sfp2-GRIX", 1)
+
+	insIfaceRow(t, db, d1, 24940, "out", "sfp1-Synapsecom", 100)
+	insIfaceRow(t, db, d1+300, 24940, "out", "sfp1-Synapsecom", 50)
+	insIfaceRow(t, db, d1+daySeconds-300, 24940, "out", "sfp2-GRIX", 7)
+	insIfaceRow(t, db, d1, 24940, "in", "sfp1-Synapsecom", 3)
+	insIfaceRow(t, db, d2+600, 13335, "out", "sfp2-GRIX", 900)
+
+	for i := 0; i < 2; i++ { // second run must be a no-op
+		if err := s.rollupASNIface(); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 4 {
+			t.Fatalf("run %d: want 4 rollup rows, got %d", i, n)
+		}
+	}
+	if b := asnIfaceBytes(t, db, d1, 24940, "out", "sfp1-Synapsecom"); b != 150 {
+		t.Fatalf("d1 hetzner transit out = %d, want 150", b)
+	}
+	if b := asnIfaceBytes(t, db, d1, 24940, "out", "sfp2-GRIX"); b != 7 {
+		t.Fatalf("d1 hetzner grix out = %d, want 7", b)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface WHERE day=?`, d0); n != 0 {
+		t.Fatalf("partial oldest day d0 was rolled (%d rows)", n)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface_done WHERE day=?`, d0); n != 0 {
+		t.Fatal("partial oldest day d0 was marked done")
+	}
+	// today is not settled — never rolled.
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface_done WHERE day>=?`, today); n != 0 {
+		t.Fatal("today was marked done")
+	}
+
+	// A day whose marker is missing (crash part-way) is cleared and re-rolled,
+	// not duplicated.
+	db.Exec(`DELETE FROM flowstore_daily_asn_iface_done WHERE day=?`, d1)
+	insIfaceRow(t, db, d1+600, 24940, "out", "sfp1-Synapsecom", 1000)
+	if err := s.rollupASNIface(); err != nil {
+		t.Fatal(err)
+	}
+	if b := asnIfaceBytes(t, db, d1, 24940, "out", "sfp1-Synapsecom"); b != 1150 {
+		t.Fatalf("re-rolled d1 = %d, want 1150", b)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface WHERE day=?`, d1); n != 3 {
+		t.Fatalf("re-rolled d1 has %d rows, want 3", n)
+	}
+}
+
+func TestPruneASNIface(t *testing.T) {
+	db := openRollupDB(t)
+	s := &Store{db: db, limits: Settings{DailyRetentionDays: 2}.withDefaults()}
+
+	today := dayStart(time.Now().UTC().Unix())
+	for d := today - 5*daySeconds; d < today; d += daySeconds {
+		insIfaceRow(t, db, d, 1, "in", "x", 10)
+	}
+	if err := s.rollupASNIface(); err != nil {
+		t.Fatal(err)
+	}
+	// Retention 2 days: only today-2 and today-1 are ever rolled.
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface_done`); n != 2 {
+		t.Fatalf("want 2 rolled days within retention, got %d", n)
+	}
+	// Retention shrinks to 1 day: prune drops rows and markers together, and a
+	// later rollup does not re-roll the pruned day.
+	s.limits.DailyRetentionDays = 1
+	s.pruneASNIface()
+	if err := s.rollupASNIface(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 1 {
+		t.Fatalf("want 1 row after prune, got %d", n)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface_done`); n != 1 {
+		t.Fatalf("want 1 marker after prune, got %d", n)
+	}
+
+	// Negative retention keeps everything.
+	s.limits.DailyRetentionDays = -1
+	s.pruneASNIface()
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 1 {
+		t.Fatalf("negative retention pruned rows: %d left", n)
+	}
+}
+
+// TestQueryASNUpstreamSplitMixed checks a multi-day window reads whole rolled
+// days from the rollup and the partial edges from the timeline, with the same
+// totals a pure timeline scan would give.
+func TestQueryASNUpstreamSplitMixed(t *testing.T) {
+	db := openRollupDB(t)
+	s := &Store{db: db, limits: Settings{}.withDefaults()}
+	now := time.Now().UTC().Unix()
+	today := dayStart(now)
+	d1, d2 := today-2*daySeconds, today-daySeconds
+
+	insIfaceRow(t, db, d1-2*daySeconds, 1, "out", "old", 1)         // oldest row; keeps d1 rollable
+	insIfaceRow(t, db, d1-1800, 24940, "out", "sfp1-Synapsecom", 5) // partial day before d1
+	insIfaceRow(t, db, d1+300, 24940, "out", "sfp1-Synapsecom", 100)
+	insIfaceRow(t, db, d1+600, 13335, "out", "sfp2-GRIX", 40)
+	insIfaceRow(t, db, d2+300, 24940, "out", "sfp2-GRIX", 20)
+	insIfaceRow(t, db, d2+300, 13335, "in", "sfp1-Synapsecom", 8)
+	insIfaceRow(t, db, today, 13335, "out", "sfp2-GRIX", 1000) // current partial day
+	insTimelineName(t, db, d1, 24940, "HETZNER-AS")
+
+	since := d1 - 3600
+	until := now + 1
+	before, err := QueryASNUpstreamSplit(context.Background(), db, since, until, 10, "both", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.rollupASNIface(); err != nil {
+		t.Fatal(err)
+	}
+	rolled, _ := asnIfaceRolledDays(context.Background(), db, since, until)
+	if !reflect.DeepEqual(rolled, []int64{d1, d2}) {
+		t.Fatalf("rolled days = %v, want [%d %d]", rolled, d1, d2)
+	}
+	// Prove whole days now come from the rollup: drop their timeline rows
+	// (as the timeline prune eventually will). Edges stay in the timeline.
+	db.Exec(`DELETE FROM flowstore_timeline_iface WHERE ts >= ? AND ts < ?`, d1, today)
+
+	after, err := QueryASNUpstreamSplit(context.Background(), db, since, until, 10, "both", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("rollup-backed result differs from timeline result:\nbefore %+v\nafter  %+v", before, after)
+	}
+	if after.TotalOut != 5+100+40+20+1000 || after.TotalIn != 8 {
+		t.Fatalf("totals in=%d out=%d", after.TotalIn, after.TotalOut)
+	}
+	if after.ASNs[0].ASN != 13335 || after.ASNs[1].Name != "HETZNER-AS" {
+		t.Fatalf("ranking/names: %+v", after.ASNs)
+	}
+
+	// exclude_upstream still applies to rollup rows.
+	ex, err := QueryASNUpstreamSplit(context.Background(), db, since, until, 10, "out", "grix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.ExcludedOut != 40+20+1000 || ex.TotalOut != 105 {
+		t.Fatalf("exclusion: excluded=%d total=%d", ex.ExcludedOut, ex.TotalOut)
+	}
+}
+
+func TestPlanSplitSources(t *testing.T) {
+	const D = daySeconds
+	since, until := int64(D-100), int64(6*D+50)
+	// Day 0 starts before since and day 6 ends after until: both ignored.
+	// Days 1,2 contiguous; day 3 not rolled; day 4 rolled; day 5 not rolled.
+	got := planSplitSources(since, until, []int64{0, 1 * D, 2 * D, 4 * D, 6 * D})
+	want := []splitSource{
+		{from: since, to: D},
+		{rollup: true, from: D, to: 3 * D},
+		{from: 3 * D, to: 4 * D},
+		{rollup: true, from: 4 * D, to: 5 * D},
+		{from: 5 * D, to: until},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+	if got := planSplitSources(since, until, nil); !reflect.DeepEqual(got, []splitSource{{from: since, to: until}}) {
+		t.Fatalf("no rollup: %+v", got)
+	}
+}

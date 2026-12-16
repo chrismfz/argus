@@ -27,7 +27,7 @@ import (
 const (
 	mcpTopASNsDefault     = 30
 	mcpTopASNsMax         = 200
-	mcpTopASNsMaxHours    = 72
+	mcpTopASNsMaxHours    = 720 // 30 days; whole days come from the daily ASN×iface rollup
 	mcpUpstreamTopDefault = 10
 	mcpASNRoutesDefault   = 50
 	mcpASNRoutesMax       = 500
@@ -98,6 +98,25 @@ type mcpTopASN struct {
 	RouteError string             `json:"route_error,omitempty"`
 }
 
+// mcpTopASNsWholeDaysAbove is the window (hours) above which top_asns reports
+// whole UTC days: the last ceil(hours/24) complete days, ending today 00:00
+// UTC. Those are served entirely from the daily ASN×iface rollup (milliseconds
+// for a month), whereas a "now minus N hours" window always needs one full
+// day's worth of 5-min timeline for its two partial edge days (~2M rows, ~7s).
+// Complete days also avoid weighting the result toward one time of day.
+const mcpTopASNsWholeDaysAbove = 48
+
+// mcpTopASNsWindow returns the [since, until) window for a top_asns request.
+func mcpTopASNsWindow(now time.Time, hours int) (since, until int64) {
+	if hours <= mcpTopASNsWholeDaysAbove {
+		until = now.Unix()
+		return until - int64(hours)*3600, until
+	}
+	days := int64((hours + 23) / 24)
+	until = now.UTC().Truncate(24 * time.Hour).Unix()
+	return until - days*86400, until
+}
+
 func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 	if DB == nil {
 		return nil, errors.New("flow DB unavailable")
@@ -116,15 +135,14 @@ func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 	if top > mcpTopASNsMax {
 		top = mcpTopASNsMax
 	}
-	until := time.Now().Unix()
-	since := until - int64(hours)*3600
+	since, until := mcpTopASNsWindow(time.Now(), hours)
 
 	ctx, cancel := context.WithTimeout(context.Background(), mcpTopASNsDeadline)
 	defer cancel()
 	res, err := flowstore.QueryASNUpstreamSplit(ctx, DB, since, until, top, q.Dir, q.ExcludeUpstream)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("top_asns over %dh did not finish within %s (the scan reads ~2M rows per day and is slower when the disk cache is cold); ask for fewer hours", hours, mcpTopASNsDeadline)
+			return nil, fmt.Errorf("top_asns over %dh did not finish within %s (whole days read the daily rollup, but the partial edge days and any day not rolled yet scan ~2M timeline rows per day, slower when the disk cache is cold); ask for fewer hours", hours, mcpTopASNsDeadline)
 		}
 		return nil, err
 	}

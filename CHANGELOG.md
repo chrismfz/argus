@@ -8,6 +8,22 @@ Every behavior-changing PR must add an entry under **Unreleased**.
 ## [Unreleased]
 
 ### Added
+- **Daily ASN × upstream rollup; `top_asns` up to 30 days.** New Tier-2 table
+  `flowstore_daily_asn_iface` holds bytes per (day, remote ASN, dir, upstream
+  interface), rolled from `flowstore_timeline_iface` for every complete day
+  (idempotent, own done-marker table, batched writes) before the timeline is
+  pruned, and backfilled at startup from every whole day the timeline still
+  holds. It runs at the daily maintenance tick and is retried hourly so
+  yesterday is available soon after 01:00 UTC. Retention: the existing
+  `flowstore.daily_retention_days` (default 730; negative = forever); rows and
+  markers are pruned together. About 60k rows/day on the production AS.
+  `QueryASNUpstreamSplit` now reads whole rolled days from it and only the
+  partial edges / not-yet-rolled days from the 5-min timeline (same result
+  shape). The MCP `top_asns` cap goes from 72h to 720h; windows above 48h are
+  the last ceil(hours/24) **complete UTC days** ending today 00:00 UTC, served
+  from the rollup alone, so a 30-day query takes milliseconds instead of
+  scanning ~60M timeline rows. The timeline prune is now skipped for a run if
+  this rollup failed (the detail prune stays gated on the detail rollup only).
 - **MCP routing / upstream tools.** The embedded MCP server can now answer
   "who exits where, over which path, how fast", not only per-host traffic:
   - `top_asns`: network-wide top remote ASNs over up to 72h, every ASN counted

@@ -155,7 +155,7 @@ Orientation:
   when the optional flow log is enabled.
 
 Routing / upstreams (who exits where, over which path, how fast):
-- top_asns: network-wide top remote ASNs over up to 72h, split per upstream
+- top_asns: network-wide top remote ASNs over up to 30 days, split per upstream
   interface, with how the RIB reaches each (transit, AS-path). exclude_upstream=grix
   leaves only transit traffic — the starting point for upstream/peering choices.
 - upstream_traffic: per-upstream load (avg/peak bps, share) and who rides on it.

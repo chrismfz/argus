@@ -59,22 +59,66 @@ func NormIfaceLabel(s string) string {
 	return strings.NewReplacer("-", "", "_", "", " ", "", ".", "").Replace(s)
 }
 
-// QueryASNUpstreamSplit sums flowstore_timeline_iface over [since, until) per
-// (ASN, dir, iface), drops interfaces whose normalised name contains
-// excludeIface (when set), ranks ASNs by dir and returns the top N with names.
-// The range scan uses the (ts, …) primary-key index; ~2M rows per day, so
-// callers should bound it with a ctx deadline (cancellation interrupts SQLite).
+// upstreamLess orders upstreams by total bytes descending, then by name, so
+// the output is stable although the sums come out of a map.
+func upstreamLess(a, b ASNUpstreamBytes) bool {
+	ta, tb := a.BytesIn+a.BytesOut, b.BytesIn+b.BytesOut
+	if ta != tb {
+		return ta > tb
+	}
+	return a.Iface < b.Iface
+}
+
+type splitKey struct {
+	asn   uint32
+	dir   string
+	iface string
+}
+
+// sumSplitSource adds one source range's (ASN, dir, iface) byte sums to sums.
+func sumSplitSource(ctx context.Context, db *sql.DB, src splitSource, sums map[splitKey]int64) error {
+	q := `SELECT asn, dir, iface, SUM(bytes) FROM flowstore_timeline_iface
+		WHERE ts >= ? AND ts < ? GROUP BY asn, dir, iface`
+	if src.rollup {
+		q = `SELECT asn, dir, iface, SUM(bytes) FROM flowstore_daily_asn_iface
+		WHERE day >= ? AND day < ? GROUP BY asn, dir, iface`
+	}
+	rows, err := db.QueryContext(ctx, q, src.from, src.to)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k splitKey
+		var bytes int64
+		if err := rows.Scan(&k.asn, &k.dir, &k.iface, &bytes); err != nil {
+			continue
+		}
+		sums[k] += bytes
+	}
+	return rows.Err()
+}
+
+// QueryASNUpstreamSplit sums bytes over [since, until) per (ASN, dir, iface),
+// drops interfaces whose normalised name contains excludeIface (when set),
+// ranks ASNs by dir and returns the top N with names.
+//
+// Whole days already rolled into flowstore_daily_asn_iface (~60k rows/day) are
+// read from there; the partial first/last day and any day not rolled yet come
+// from the 5-min flowstore_timeline_iface (~2M rows/day), so a window of many
+// days costs about one timeline day plus the rollup. Callers should still bound
+// it with a ctx deadline (cancellation interrupts SQLite).
 func QueryASNUpstreamSplit(ctx context.Context, db *sql.DB, since, until int64, topN int, dir, excludeIface string) (*UpstreamSplitResult, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT asn, dir, iface, SUM(bytes)
-		FROM flowstore_timeline_iface
-		WHERE ts >= ? AND ts < ?
-		GROUP BY asn, dir, iface
-	`, since, until)
+	rolled, err := asnIfaceRolledDays(ctx, db, since, until)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	sums := map[splitKey]int64{}
+	for _, src := range planSplitSources(since, until, rolled) {
+		if err := sumSplitSource(ctx, db, src, sums); err != nil {
+			return nil, err
+		}
+	}
 
 	excl := NormIfaceLabel(strings.TrimSpace(excludeIface))
 	res := &UpstreamSplitResult{Since: since, Until: until}
@@ -82,16 +126,8 @@ func QueryASNUpstreamSplit(ctx context.Context, db *sql.DB, since, until int64, 
 	ifIdx := map[uint32]map[string]int{}
 	perUp := map[string]*ASNUpstreamBytes{}
 
-	for rows.Next() {
-		var (
-			asn   uint32
-			d     string
-			iface string
-			bytes int64
-		)
-		if err := rows.Scan(&asn, &d, &iface, &bytes); err != nil {
-			continue
-		}
+	for k, bytes := range sums {
+		asn, d, iface := k.asn, k.dir, k.iface
 		if bytes <= 0 {
 			continue
 		}
@@ -134,15 +170,10 @@ func QueryASNUpstreamSplit(ctx context.Context, db *sql.DB, since, until int64, 
 			res.TotalOut += b
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 
 	all := make([]ASNUpstreamSplit, 0, len(byASN))
 	for _, s := range byASN {
-		sort.Slice(s.Upstreams, func(i, j int) bool {
-			return s.Upstreams[i].BytesIn+s.Upstreams[i].BytesOut > s.Upstreams[j].BytesIn+s.Upstreams[j].BytesOut
-		})
+		sort.Slice(s.Upstreams, func(i, j int) bool { return upstreamLess(s.Upstreams[i], s.Upstreams[j]) })
 		all = append(all, *s)
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -159,9 +190,7 @@ func QueryASNUpstreamSplit(ctx context.Context, db *sql.DB, since, until int64, 
 	for _, pu := range perUp {
 		res.PerUpstream = append(res.PerUpstream, *pu)
 	}
-	sort.Slice(res.PerUpstream, func(i, j int) bool {
-		return res.PerUpstream[i].BytesIn+res.PerUpstream[i].BytesOut > res.PerUpstream[j].BytesIn+res.PerUpstream[j].BytesOut
-	})
+	sort.Slice(res.PerUpstream, func(i, j int) bool { return upstreamLess(res.PerUpstream[i], res.PerUpstream[j]) })
 
 	// Names live on flowstore_timeline (the iface table has none). Look up only
 	// the returned ASNs, via the (asn, ts) index.

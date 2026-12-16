@@ -614,6 +614,11 @@ traffic is steady is your leak.
   longer (`daily_retention_days`, default 2 years) so per-ASN history degrades
   gracefully instead of vanishing at the 7-day detail cliff. Inspect via
   `GET /debug/rollup?ip=<ip>` or `?asn=<n>&days=<n>`
+- `flowstore_daily_asn_iface` — daily bytes per (remote ASN, direction,
+  upstream interface), rolled from the 5-min per-interface timeline before it is
+  pruned (every ASN, no top-N; backfilled at startup from whatever whole days
+  the timeline still holds). Kept for `daily_retention_days`; it is what lets the
+  MCP `top_asns` tool answer 30-day windows in milliseconds
 - `telemetry_*_buckets` — per-minute global/ASN/interface time series
 - `mail_egress_buckets` / `mail_egress_senders` — outbound mail per sender
   (5-min buckets, `retention.mail_egress` default 30d) and the per-sender memory

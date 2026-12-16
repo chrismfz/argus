@@ -371,6 +371,9 @@ type FlowstoreConfig struct {
 	// bytes are folded into one "others" row in flowstore_daily_asn_iface.
 	// Default 1e-6; negative keeps every ASN.
 	DailyASNIfaceMinShare float64 `yaml:"daily_asn_iface_min_share"`
+	// Seconds after each 5-min / 30-min bucket boundary the flushes run, so
+	// flows exported just before the boundary are in. Default 10; negative = 0.
+	FlushLagSeconds int `yaml:"flush_lag_seconds"`
 }
 
 // IngestConfig controls how flow records are booked into time buckets.

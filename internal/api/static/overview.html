@@ -337,7 +337,7 @@ function renderUplinks(d) {
         <span><b>${u.share_out_pct.toFixed(1)}%</b> of out</span><span><b>${u.share_in_pct.toFixed(1)}%</b> of in</span>
         <span>${fmtBytes(u.bytes_out)} out</span><span>${fmtBytes(u.bytes_in)} in</span>
       </div></div>`
-  }).join('') + `<p class="sub" style="margin-top:6px">now = last ${d.now.window_minutes} min · peaks are ${resLabel(d.step)} averages</p>`
+  }).join('') + `<p class="sub" style="margin-top:6px">now = last ${d.now.window_minutes} min · peaks are ${resLabel(d.step)} averages</p><p class="sub">long flows count once the router exports them (up to ~30 min later), then fill in back over the time they ran, so the latest minutes can read low</p>`
 }
 
 function renderEvents(d) {

@@ -274,49 +274,23 @@ func StartScheduler(ctx context.Context, db *sql.DB, bucketRetentionDays, writeB
 	log.Print("[telemetry] snapshot scheduler started")
 
 	// ── Ring persistence — flush every 5 minutes ──────────────────────────────
-	// Between two flushes only the minute that was current at the previous
-	// flush (possibly partial then), the ones after it, and the older minutes
-	// a long flow was spread back into (Aggregator.TakeOldestTouched, at most
-	// ingest.spread_max_minutes back) can change. Writes go through
-	// sqlite.BatchWriter: with spreading a flush rewrites ~30 minutes of the
-	// ASN ring (~40k rows). Rewriting the whole 24h ring every tick
-	// meant ~1.5M INSERT OR REPLACE per flush for the ASN table alone — the
-	// write amplification behind a multi-GB WAL and a file that kept growing.
+	// Only what changed since the previous flush is written (PersistChanges):
+	// the minutes from the previous flush on, whole, plus the (minute, ASN) /
+	// (minute, iface) rows that flows spread back into older minutes touched.
 	//
 	// The rings were just warmed up from these same tables, so everything
-	// older than the current minute is already on disk. Starting the watermark
-	// at "now" (minus one minute for a boundary crossed since warm-up) avoids
-	// rewriting the whole 24h ring (~1.3M ASN rows) in one transaction on the
-	// first flush, which held the write lock for ~40s five minutes after every
-	// restart. StartScheduler must run after warm-up and before ingest starts.
-	initialSince := minEpoch(time.Now()) - 60
+	// older than the current minute is already on disk. Starting at "now"
+	// (minus one minute for a boundary crossed since warm-up) avoids
+	// rewriting the whole 24h ring (~1.3M ASN rows) on the first flush, which
+	// held the write lock for ~40s five minutes after every restart.
+	// StartScheduler must run after warm-up and before ingest starts.
+	if Global != nil {
+		Global.SetFlushedFrom(minEpoch(time.Now()) - 60)
+	}
 	go func() {
-		since := initialSince
 		flush := func() {
-			start := minEpoch(time.Now())
-			from := since
-			if Global != nil {
-				if o := Global.TakeOldestTouched(); o > 0 && o < from {
-					from = o
-				}
-			}
-			ok := true
-			if err := PersistRing(db, from, writeBatchRows); err != nil {
-				log.Printf("[telemetry] ring persist failed: %v", err)
-				ok = false
-			}
-			if err := PersistASNRing(db, from, writeBatchRows); err != nil {
-				log.Printf("[telemetry] ASN ring persist failed: %v", err)
-				ok = false
-			}
-			if err := PersistIfaceRing(db, from, writeBatchRows); err != nil {
-				log.Printf("[telemetry] iface ring persist failed: %v", err)
-				ok = false
-			}
-			if ok {
-				since = start
-			} else { // keep the older watermark so the next flush retries
-				since = from
+			if _, err := PersistChanges(db, minEpoch(time.Now()), writeBatchRows); err != nil {
+				log.Printf("[telemetry] ring persist failed (retried next flush): %v", err)
 			}
 		}
 		t := time.NewTicker(5 * time.Minute)

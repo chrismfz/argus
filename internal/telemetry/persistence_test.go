@@ -50,10 +50,10 @@ func tsSet(t *testing.T, db *sql.DB, table string) map[int64]bool {
 	return out
 }
 
-// TestPersistSinceWritesOnlyNewMinutes covers the incremental flush: with a
-// watermark only the minutes at/after it are (re)written, and since=0 still
-// writes the whole ring (the scheduler now starts at the warm-up minute instead).
-func TestPersistSinceWritesOnlyNewMinutes(t *testing.T) {
+// TestPersistChangesWritesOnlyNewMinutes covers the incremental flush: only
+// the minutes at/after flushedFrom are written whole, flushedFrom=0 writes the
+// whole ring, and a re-flush updates rather than duplicates.
+func TestPersistChangesWritesOnlyNewMinutes(t *testing.T) {
 	prev := Global
 	t.Cleanup(func() { Global = prev })
 	Init(65000, "me", nil, nil)
@@ -64,45 +64,44 @@ func TestPersistSinceWritesOnlyNewMinutes(t *testing.T) {
 	fillMinute(mark, 200)
 	fillMinute(cur, 300)
 
-	persistAll := func(db *sql.DB, since int64) {
+	tables := []string{"telemetry_buckets", "telemetry_asn_buckets", "telemetry_iface_buckets"}
+	persist := func(db *sql.DB, from int64) {
 		t.Helper()
-		if err := PersistRing(db, since, 0); err != nil {
-			t.Fatalf("PersistRing: %v", err)
-		}
-		if err := PersistASNRing(db, since, 0); err != nil {
-			t.Fatalf("PersistASNRing: %v", err)
-		}
-		if err := PersistIfaceRing(db, since, 0); err != nil {
-			t.Fatalf("PersistIfaceRing: %v", err)
+		Global.SetFlushedFrom(from)
+		if _, err := PersistChanges(db, cur, 0); err != nil {
+			t.Fatalf("PersistChanges: %v", err)
 		}
 	}
 
 	db := openRingDB(t)
-	persistAll(db, mark)
-	for _, table := range []string{"telemetry_buckets", "telemetry_asn_buckets", "telemetry_iface_buckets"} {
+	persist(db, mark)
+	for _, table := range tables {
 		got := tsSet(t, db, table)
 		if len(got) != 2 || !got[mark] || !got[cur] || got[old] {
-			t.Fatalf("%s with since=mark: got minutes %v; want only %d and %d", table, got, mark, cur)
+			t.Fatalf("%s from mark: got minutes %v; want only %d and %d", table, got, mark, cur)
 		}
+	}
+	// Nothing changed since: the next flush writes only the current minute.
+	if n, err := PersistChanges(db, cur, 0); err != nil || n != 3 {
+		t.Fatalf("idle flush wrote %d rows (%v), want 3 (current minute)", n, err)
 	}
 
 	full := openRingDB(t)
-	persistAll(full, 0)
-	for _, table := range []string{"telemetry_buckets", "telemetry_asn_buckets", "telemetry_iface_buckets"} {
+	persist(full, 0)
+	for _, table := range tables {
 		if got := tsSet(t, full, table); len(got) != 3 {
-			t.Fatalf("%s with since=0: got %d minutes; want the whole ring (3)", table, len(got))
+			t.Fatalf("%s from 0: got %d minutes; want the whole ring (3)", table, len(got))
 		}
 	}
 
-	// A re-flush of the watermark minute must update, not duplicate.
 	fillMinute(mark, 999)
-	persistAll(db, mark)
+	persist(db, mark)
 	var bytesIn uint64
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*), MAX(bytes_in) FROM telemetry_asn_buckets WHERE ts = ?`, mark).Scan(&n, &bytesIn); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	if n != 1 || bytesIn != 999 {
-		t.Fatalf("watermark minute after re-flush: rows=%d bytes_in=%d; want 1 row with 999", n, bytesIn)
+		t.Fatalf("minute after re-flush: rows=%d bytes_in=%d; want 1 row with 999", n, bytesIn)
 	}
 }

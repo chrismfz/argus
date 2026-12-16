@@ -103,9 +103,13 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   under-counted every flowstore consumer: the 5-min timeline, the detail
   tables, the daily rollups, `top_asns`, `upstream_traffic` and the overview
   networks table (shares between networks were roughly right; volumes were
-  not). Flushes now run on the bucket boundaries (+10s) and every flowstore
-  write adds to an existing row (`ON CONFLICT … DO UPDATE SET bytes = bytes +
-  excluded.bytes`). Data already on disk is not repaired.
+  not). Flushes now run on the bucket boundaries (+ new
+  `flowstore.flush_lag_seconds`, default 10), write only buckets that have
+  ended (the current one stays in memory, so the detail top-N caps hold per
+  bucket), and every flowstore write adds to an existing row (`ON CONFLICT …
+  DO UPDATE SET bytes = bytes + excluded.bytes`). The 5-min timeline write
+  now goes through `sqlite.BatchWriter` (`storage.write_batch_rows`) like the
+  detail flush. Data already on disk is not repaired.
 - **Long flows booked as one-minute spikes.** A router exports a long flow
   once per active timeout (30 min on RouterOS), and argus put all of it in the
   arrival minute: a 30-minute transfer at ~480 Mbps over GR-IX showed as a
@@ -115,12 +119,15 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   telemetry minute rings and the flowstore 5-min timeline; the flow is still
   counted once, in its arrival minute. New `ingest.spread_max_minutes`
   (default 30, set it ≥ the router's active timeout; 1 = off; negative = no
-  limit, max 64 buckets). Keep it under ~50 min: the daily rollups wait one
-  hour after midnight. The telemetry persister now also rewrites the past
-  minutes spreading changed, through `sqlite.BatchWriter`
-  (`storage.write_batch_rows`). The 30-min detail tables (top IPs, ports, …)
-  still book a record in its arrival bucket. The overview's "now" rate reads
-  slightly low for traffic in long flows that have not been exported yet.
+  limit, max 64 buckets). The flowstore timeline caps it at ~54 min so spread
+  bytes never land in a day the daily rollups already rolled (logged when it
+  cuts the configured value). The telemetry persister now writes only what
+  changed: the minutes since the previous flush, plus the exact (minute, ASN)
+  and (minute, interface) rows a spread touched in older minutes, through
+  `sqlite.BatchWriter`; a failed flush is retried on the next one. The 30-min
+  detail tables (top IPs, ports, …) still book a record in its arrival
+  bucket. The overview notes that the latest minutes can read low until long
+  flows are exported.
 - **Expired blackholes are now unblocked in CFM by the cleanup ticker.**
   `CleanupExpiredBlackholes` withdrew the BGP route and deleted the row but
   never told CFM. Only the in-memory TTL timer in `HandleBlackhole` did, and

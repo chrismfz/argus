@@ -67,6 +67,7 @@ func TestAccumulateSpreadsTimeline(t *testing.T) {
 	_, mine, _ := net.ParseCIDR("10.0.0.0/8")
 	s := &Store{limits: Settings{}.withDefaults(), dir: flowdir.New(nil, []*net.IPNet{mine}),
 		tl: map[tlKey]*tlVal{}, details: map[detailKey]*detailAccum{}, meta: map[uint32]*metaAccum{}}
+	s.spreadMaxSec = effectiveSpreadSec(s.limits)
 	s.Accumulate(&FlowEvent{
 		SrcHost: "10.0.0.1", DstHost: "192.0.2.1", FlowDirection: 1,
 		PeerDstAS: 64500, OutputInterfaceName: "sfp2",
@@ -99,5 +100,61 @@ func TestUntilNextBoundary(t *testing.T) {
 	at := time.Date(2026, 12, 16, 20, 15, 5, 0, time.UTC)
 	if d := untilNextBoundary(at, 5*time.Minute, 10*time.Second); d != 5*time.Second {
 		t.Fatalf("pre-lag: %v", d)
+	}
+}
+
+// The flushes write only buckets that have ended; the current one stays.
+func TestFlushKeepsOpenBuckets(t *testing.T) {
+	db := openTestDB(t)
+	s := &Store{db: db, limits: Settings{}.withDefaults(),
+		tl: map[tlKey]*tlVal{}, details: map[detailKey]*detailAccum{}, meta: map[uint32]*metaAccum{}}
+	now := time.Now().Unix()
+	cur5, cur30 := (now/300)*300, (now/1800)*1800
+	s.tl[tlKey{cur5 - 300, 1, "out"}] = &tlVal{counter: counter{10, 1, 1}}
+	s.tl[tlKey{cur5, 1, "out"}] = &tlVal{counter: counter{20, 1, 1}}
+	mk := func() *detailAccum {
+		return &detailAccum{proto: map[uint8]*counter{6: {5, 1, 1}}}
+	}
+	s.details[detailKey{cur30 - 1800, 1, "out"}] = mk()
+	s.details[detailKey{cur30, 1, "out"}] = mk()
+
+	if err := s.flush5m(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.flushDetail(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, "flowstore_timeline"); n != 1 {
+		t.Fatalf("timeline rows = %d, want 1 (the closed bucket)", n)
+	}
+	if n := countRows(t, db, "flowstore_proto"); n != 1 {
+		t.Fatalf("proto rows = %d, want 1", n)
+	}
+	if _, ok := s.tl[tlKey{cur5, 1, "out"}]; !ok || len(s.tl) != 1 {
+		t.Fatalf("open 5-min bucket not kept: %v", s.tl)
+	}
+	if _, ok := s.details[detailKey{cur30, 1, "out"}]; !ok || len(s.details) != 1 {
+		t.Fatal("open 30-min bucket not kept")
+	}
+}
+
+// The timeline spread never reaches a day the daily rollups already rolled.
+func TestEffectiveSpreadCapped(t *testing.T) {
+	st := Settings{}.withDefaults()
+	if got := effectiveSpreadSec(st); got != 1800 {
+		t.Fatalf("default = %d, want 1800", got)
+	}
+	st.SpreadMaxMinutes = -1
+	lim := effectiveSpreadSec(st)
+	if lim <= 1800 || lim+300+int64(st.FlushLagSeconds) > rollupGraceSeconds {
+		t.Fatalf("unlimited capped to %d", lim)
+	}
+	st.SpreadMaxMinutes = 120
+	if got := effectiveSpreadSec(st); got != lim {
+		t.Fatalf("120 min = %d, want cap %d", got, lim)
+	}
+	st.SpreadMaxMinutes = 1
+	if got := effectiveSpreadSec(st); got != 0 {
+		t.Fatalf("off = %d", got)
 	}
 }

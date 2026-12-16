@@ -90,6 +90,11 @@ type Settings struct {
 	// bytes are spread over the 5-min timeline. 0 = 30, 1 = no spreading,
 	// negative = no limit (still at most flowspread.MaxParts buckets).
 	SpreadMaxMinutes int
+	// FlushLagSeconds is how long after each 5-min / 30-min boundary the
+	// flushes run, so flows exported just before the boundary are in
+	// (flowstore.flush_lag_seconds). 0 = 10; negative = 0 (right on the
+	// boundary).
+	FlushLagSeconds int
 }
 
 // DefaultSettings are the pre-Phase-1 hardcoded values (plus the Phase-2 daily
@@ -108,6 +113,7 @@ func DefaultSettings() Settings {
 		DailyASNIfaceMinShare: 1e-6,
 		WriteBatchRows:        sqlite.DefaultWriteBatchRows,
 		SpreadMaxMinutes:      30,
+		FlushLagSeconds:       10,
 	}
 }
 
@@ -134,6 +140,10 @@ func (st Settings) withDefaults() Settings {
 	}
 	def(&st.WriteBatchRows, d.WriteBatchRows)
 	def(&st.SpreadMaxMinutes, d.SpreadMaxMinutes)
+	def(&st.FlushLagSeconds, d.FlushLagSeconds)
+	if st.FlushLagSeconds < 0 {
+		st.FlushLagSeconds = 0
+	}
 	return st
 }
 
@@ -257,6 +267,29 @@ type Store struct {
 	ranger cidranger.Ranger // for BGP prefix lookup on peer IPs
 	geo    *enrich.GeoIP
 	limits Settings // caps + retention, normalised via withDefaults
+	// spreadMaxSec is how far back Accumulate spreads a record over the
+	// timeline (spreadLimitSec applied).
+	spreadMaxSec int64
+}
+
+// spreadLimitSec keeps spread bytes inside days the daily rollups have not
+// rolled yet: a day is rolled rollupGraceSeconds after it ends, and bytes for
+// it can still arrive up to one flush period plus the lag later.
+func spreadLimitSec(st Settings) int64 {
+	return rollupGraceSeconds - 300 - int64(st.FlushLagSeconds)
+}
+
+// effectiveSpreadSec applies spreadLimitSec to SpreadMaxMinutes, saying so
+// when it has to cut the configured value.
+func effectiveSpreadSec(st Settings) int64 {
+	want, lim := flowspread.MaxSeconds(st.SpreadMaxMinutes), spreadLimitSec(st)
+	if want < 0 || want > lim {
+		log.Printf("[flowstore] ingest.spread_max_minutes=%d reaches past the daily rollup; "+
+			"the 5-min timeline spreads at most %d min (the minute rings use the full value)",
+			st.SpreadMaxMinutes, lim/60)
+		return lim
+	}
+	return want
 }
 
 // ── Initialisation ────────────────────────────────────────────────────────────
@@ -296,6 +329,7 @@ func Init(
 		geo:     geo,
 		limits:  settings.withDefaults(),
 	}
+	s.spreadMaxSec = effectiveSpreadSec(s.limits)
 
 	if err := s.warmupMeta(); err != nil {
 		log.Printf("[flowstore] meta warmup failed: %v", err)
@@ -361,10 +395,6 @@ func (s *Store) rollupAndPrune() {
 	log.Printf("[flowstore] rollup+prune done in %s", time.Since(start).Round(time.Second))
 }
 
-// flushLag is how long after a bucket boundary the flushes run, so flows
-// arriving just before the boundary are in.
-const flushLag = 10 * time.Second
-
 // untilNextBoundary is the wait until the next multiple of period plus lag.
 func untilNextBoundary(now time.Time, period, lag time.Duration) time.Duration {
 	next := now.Add(-lag).Truncate(period).Add(period + lag)
@@ -372,12 +402,13 @@ func untilNextBoundary(now time.Time, period, lag time.Duration) time.Duration {
 }
 
 // loop runs the 5-min and 30-min flushes, aligned to their bucket
-// boundaries (+flushLag). Unaligned tickers split every bucket across two
+// boundaries (+ flush_lag_seconds). Unaligned tickers split every bucket across two
 // flushes, and the second one used to REPLACE the first's rows: flowstore
 // kept only the part of each bucket after the ticker's phase (25–45% of the
 // bytes in practice). The writes are additive now, and alignment keeps each
 // bucket to one flush, so the detail tables' top-N caps hold per bucket.
 func (s *Store) loop() {
+	flushLag := time.Duration(s.limits.FlushLagSeconds) * time.Second
 	t5m := time.NewTimer(untilNextBoundary(time.Now(), 5*time.Minute, flushLag))
 	tDetail := time.NewTimer(untilNextBoundary(time.Now(), 30*time.Minute, flushLag))
 	defer t5m.Stop()
@@ -462,7 +493,7 @@ func (s *Store) Accumulate(rec *FlowEvent) {
 	// disk: flush5m adds to them (upsert), it never replaces.
 	var buf [flowspread.MaxParts]flowspread.Part
 	end := now.Unix()
-	parts := flowspread.Split(buf[:0], flowspread.Window(end, rec.DurSec, flowspread.MaxSeconds(s.limits.SpreadMaxMinutes)), end, 300, rec.Bytes, rec.Packets)
+	parts := flowspread.Split(buf[:0], flowspread.Window(end, rec.DurSec, s.spreadMaxSec), end, 300, rec.Bytes, rec.Packets)
 	for i, p := range parts {
 		tk := tlKey{p.Ts, peerASN, dir}
 		tv := s.tl[tk]

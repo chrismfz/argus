@@ -174,9 +174,13 @@ type Aggregator struct {
 	// spreadMaxSec caps how far back a record's bytes are spread (see
 	// flowspread); 0 = book in the arrival minute.
 	spreadMaxSec int64
-	// oldestTouched is the oldest minute Ingest changed since the last
-	// TakeOldestTouched, so the persister rewrites spread-into minutes too.
-	oldestTouched int64
+	// Incremental persistence (persist_changes.go): minutes >= flushedFrom
+	// are written whole by the next flush; changes to older minutes (flows
+	// spread back) are tracked per key.
+	flushedFrom int64
+	dirtyMin    map[int64]struct{}
+	dirtyASN    map[minuteASN]struct{}
+	dirtyIface  map[minuteIface]struct{}
 }
 
 // SetSpreadMaxMinutes applies ingest.spread_max_minutes (see config).
@@ -184,16 +188,6 @@ func (a *Aggregator) SetSpreadMaxMinutes(m int) {
 	a.mu.Lock()
 	a.spreadMaxSec = flowspread.MaxSeconds(m)
 	a.mu.Unlock()
-}
-
-// TakeOldestTouched returns the oldest minute changed since the previous
-// call (0 = none) and resets the mark.
-func (a *Aggregator) TakeOldestTouched() int64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	o := a.oldestTouched
-	a.oldestTouched = 0
-	return o
 }
 
 // bucketAt returns the ring slot for minute ts, resetting it if it still
@@ -291,9 +285,7 @@ func (a *Aggregator) Ingest(rec *Record) {
 		if !ok {
 			continue
 		}
-		if a.oldestTouched == 0 || p.Ts < a.oldestTouched {
-			a.oldestTouched = p.Ts
-		}
+		a.markDirty(p.Ts, asn, countASN, ifIdx, countIface)
 		var flows uint64
 		if i == len(parts)-1 {
 			flows = 1

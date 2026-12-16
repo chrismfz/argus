@@ -103,9 +103,12 @@ engine) → SQLite + dashboard + BGP blackhole actions.
 - flowstore's detail tables flush every **30 minutes** (1800s buckets). They were
   historically called "hourly"; Go identifiers now say "detail" but the on-disk
   table names (`flowstore_top_ips` etc.) keep their original names.
-- flowstore flushes run on bucket boundaries and every flowstore write is an
-  additive upsert (a bucket can be written more than once: restarts, and
-  flows spread back by `internal/flowspread`). Never go back to
+- flowstore flushes run on bucket boundaries, write only buckets that have
+  ended, and every flowstore write is an additive upsert (a bucket can still
+  be written more than once: restarts, and flows spread back by
+  `internal/flowspread`). Telemetry persists only changed rows
+  (`telemetry/persist_changes.go`: whole minutes since the last flush +
+  dirty (minute, key) rows behind it). Never go back to
   `INSERT OR REPLACE` there — unaligned flushes replacing each other kept only
   25–45% of the bytes until 2026-12.
 - Flow records are booked over their duration (`internal/flowspread`), not

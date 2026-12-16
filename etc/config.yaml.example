@@ -289,6 +289,8 @@ ingest:
   # so booking it in its arrival minute makes a 30-minute transfer look like a
   # one-minute spike. argus spreads each record over the minutes it covered.
   spread_max_minutes: 30        # >= the router's active flow timeout; 1 = off; negative = no limit
+                                #   (the flowstore 5-min timeline is capped at ~54 min so spread bytes
+                                #   never land in a day the daily rollups already rolled)
 
 # ── Storage: aggregation caps & retention (Phase 1) ───────────────────────────
 # Every value is optional. Unset/0 = the defaults shown below (the historical
@@ -307,6 +309,7 @@ flowstore:
   daily_asn_iface_min_share: 1e-6  # in that table, fold each day's (ASN, dir, iface) rows below this share
                                #   of the day's bytes into one "others" row per (dir, iface): ~85% fewer
                                #   rows (~0.5% of bytes), totals stay exact. -1 = keep every ASN
+  flush_lag_seconds: 10        # flushes run this long after each 5-min / 30-min bucket boundary
   top_ips: 50                  # IP pairs written per (30-min bucket, ASN, direction); -1 = all tracked
   top_prefixes: 20
   top_ports: 10

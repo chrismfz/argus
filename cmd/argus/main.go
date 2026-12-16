@@ -425,6 +425,7 @@ func main() {
 		DailyASNIfaceMinShare: cfg.Flowstore.DailyASNIfaceMinShare,
 		WriteBatchRows:        cfg.Storage.WriteBatchRows,
 		SpreadMaxMinutes:      cfg.Ingest.SpreadMaxMinutes,
+		FlushLagSeconds:       cfg.Flowstore.FlushLagSeconds,
 	}
 	var flowRanger cidranger.Ranger
 	if listener != nil {

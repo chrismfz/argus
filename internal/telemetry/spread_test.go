@@ -13,7 +13,8 @@ func TestIngestSpreadsLongFlow(t *testing.T) {
 	t.Cleanup(func() { Global = prev })
 	Init(65000, "me", nil, nil)
 	Global.SetSpreadMaxMinutes(30)
-	Global.TakeOldestTouched()
+	cur := minEpoch(time.Now())
+	Global.SetFlushedFrom(cur) // everything before this minute is "on disk"
 
 	rec := &Record{
 		SrcHost: "10.0.0.1", DstHost: "192.0.2.1",
@@ -53,12 +54,64 @@ func TestIngestSpreadsLongFlow(t *testing.T) {
 	if flows != 1 {
 		t.Fatalf("flows = %d, want 1", flows)
 	}
-	oldest := Global.TakeOldestTouched()
-	if want := ((before - 600) / 60) * 60; oldest > want || oldest < want-60 {
-		t.Fatalf("oldest touched = %d, want ~%d", oldest, want)
+	// Only the keys the flow touched in already-persisted minutes are dirty.
+	var oldest int64
+	for k := range Global.dirtyASN {
+		if k.asn != 64500 {
+			t.Fatalf("unexpected dirty ASN %d", k.asn)
+		}
+		if oldest == 0 || k.ts < oldest {
+			oldest = k.ts
+		}
 	}
-	if again := Global.TakeOldestTouched(); again != 0 {
-		t.Fatalf("mark not reset: %d", again)
+	// Ingest reads the clock after `before`: allow one minute boundary between.
+	want := ((before - 600) / 60) * 60
+	if oldest < want || oldest > want+60 {
+		t.Fatalf("oldest dirty minute = %d, want %d..%d", oldest, want, want+60)
+	}
+	if len(Global.dirtyIface) != len(Global.dirtyASN) || len(Global.dirtyMin) != len(Global.dirtyASN) {
+		t.Fatalf("dirty sets: min=%d asn=%d iface=%d", len(Global.dirtyMin), len(Global.dirtyASN), len(Global.dirtyIface))
+	}
+
+	// The flush writes those rows plus the current minute(s), nothing else.
+	db := openRingDB(t)
+	n, err := PersistChanges(db, minEpoch(time.Now()), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 3 * (minutes); n < want-3 || n > want+3 {
+		t.Fatalf("wrote %d rows, want ~%d", n, want)
+	}
+	if Global.dirtyASN != nil {
+		t.Fatal("dirty set not cleared")
+	}
+	var dbBytes uint64
+	if err := db.QueryRow(`SELECT SUM(bytes_in + bytes_out) FROM telemetry_asn_buckets`).Scan(&dbBytes); err != nil || dbBytes != rec.Bytes {
+		t.Fatalf("asn bytes on disk = %d (%v), want %d", dbBytes, err, rec.Bytes)
+	}
+}
+
+// A failed flush puts its rows back for the next one.
+func TestPersistChangesRequeuesOnFailure(t *testing.T) {
+	prev := Global
+	t.Cleanup(func() { Global = prev })
+	Init(65000, "me", nil, nil)
+	Global.SetSpreadMaxMinutes(30)
+	Global.SetFlushedFrom(minEpoch(time.Now()))
+	Global.Ingest(&Record{SrcHost: "10.0.0.1", DstHost: "192.0.2.1", PeerSrcAS: 64500, PeerDstAS: 64500, Bytes: 5000, DurSec: 300})
+
+	bad := openRingDB(t)
+	bad.Close()
+	if _, err := PersistChanges(bad, minEpoch(time.Now()), 0); err == nil {
+		t.Fatal("want an error from a closed DB")
+	}
+	db := openRingDB(t)
+	if _, err := PersistChanges(db, minEpoch(time.Now()), 0); err != nil {
+		t.Fatal(err)
+	}
+	var got uint64
+	if err := db.QueryRow(`SELECT SUM(bytes_in + bytes_out) FROM telemetry_asn_buckets`).Scan(&got); err != nil || got != 5000 {
+		t.Fatalf("after retry: %d (%v), want 5000", got, err)
 	}
 }
 

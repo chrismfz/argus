@@ -66,34 +66,6 @@ func InitIfaceRingSchema(db *sql.DB) error {
 
 // ── Throughput ring ───────────────────────────────────────────────────────────
 
-// PersistRing writes the non-zero ring buckets whose minute is >= since to
-// SQLite (since <= 0 writes the whole ring). See persistSince in snapshotter.go.
-func PersistRing(db *sql.DB, since int64, batch int) error {
-	if Global == nil {
-		return nil
-	}
-	buckets := Global.QueryTimeSeries(RingSize)
-	if len(buckets) == 0 {
-		return nil
-	}
-	w := sqlite.NewBatchWriter(db, `
-		INSERT OR REPLACE INTO telemetry_buckets
-			(ts, bytes_in, bytes_out, flows_in, flows_out, pkts_in, pkts_out)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, batch)
-	for _, b := range buckets {
-		if b.Ts == 0 || b.Ts < since {
-			continue
-		}
-		if err := w.Add(b.Ts,
-			b.BytesIn, b.BytesOut, b.FlowsIn, b.FlowsOut, b.PktsIn, b.PktsOut,
-		); err != nil {
-			return err
-		}
-	}
-	return w.Flush()
-}
-
 // WarmupRingFromDB restores throughput ring buckets from SQLite on startup.
 func WarmupRingFromDB(db *sql.DB) (int, error) {
 	if Global == nil {
@@ -124,56 +96,6 @@ func WarmupRingFromDB(db *sql.DB) (int, error) {
 }
 
 // ── ASN ring ──────────────────────────────────────────────────────────────────
-
-// PersistASNRing writes the asnRing buckets whose minute is >= since to SQLite
-// (since <= 0 writes the whole ring).
-func PersistASNRing(db *sql.DB, since int64, batch int) error {
-	if Global == nil {
-		return nil
-	}
-	Global.mu.RLock()
-	// Snapshot the ring under read lock so ingest isn't blocked long
-	type asnRow struct {
-		ts                int64
-		asn               uint32
-		name              string
-		bytesIn, bytesOut uint64
-		flowsIn, flowsOut uint64
-	}
-	var rows []asnRow
-	for slot := 0; slot < RingSize; slot++ {
-		slotTs := Global.ring[slot].Ts
-		if slotTs == 0 || slotTs < since {
-			continue
-		}
-		for asn, c := range Global.asnRing[slot] {
-			if c.bytesIn == 0 && c.bytesOut == 0 {
-				continue
-			}
-			rows = append(rows, asnRow{
-				ts: slotTs, asn: asn, name: c.name,
-				bytesIn: c.bytesIn, bytesOut: c.bytesOut,
-				flowsIn: c.flowsIn, flowsOut: c.flowsOut,
-			})
-		}
-	}
-	Global.mu.RUnlock()
-
-	if len(rows) == 0 {
-		return nil
-	}
-	w := sqlite.NewBatchWriter(db, `
-		INSERT OR REPLACE INTO telemetry_asn_buckets
-			(ts, asn, name, bytes_in, bytes_out, flows_in, flows_out)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, batch)
-	for _, r := range rows {
-		if err := w.Add(r.ts, r.asn, r.name, r.bytesIn, r.bytesOut, r.flowsIn, r.flowsOut); err != nil {
-			return err
-		}
-	}
-	return w.Flush()
-}
 
 // WarmupASNRingFromDB restores the last 24h of asnRing from SQLite on startup.
 func WarmupASNRingFromDB(db *sql.DB) (int, error) {
@@ -240,55 +162,6 @@ func WarmupASNRingFromDB(db *sql.DB) (int, error) {
 }
 
 // ── Interface ring ────────────────────────────────────────────────────────────
-
-// PersistIfaceRing writes the ifaceRing buckets whose minute is >= since to
-// SQLite (since <= 0 writes the whole ring).
-func PersistIfaceRing(db *sql.DB, since int64, batch int) error {
-	if Global == nil {
-		return nil
-	}
-	Global.mu.RLock()
-	type ifaceRow struct {
-		ts                int64
-		idx               uint32
-		name              string
-		bytesIn, bytesOut uint64
-		flowsIn, flowsOut uint64
-	}
-	var rows []ifaceRow
-	for slot := 0; slot < RingSize; slot++ {
-		slotTs := Global.ring[slot].Ts
-		if slotTs == 0 || slotTs < since {
-			continue
-		}
-		for idx, ic := range Global.ifaceRing[slot] {
-			if ic.bytesIn == 0 && ic.bytesOut == 0 {
-				continue
-			}
-			rows = append(rows, ifaceRow{
-				ts: slotTs, idx: idx, name: ic.name,
-				bytesIn: ic.bytesIn, bytesOut: ic.bytesOut,
-				flowsIn: ic.flowsIn, flowsOut: ic.flowsOut,
-			})
-		}
-	}
-	Global.mu.RUnlock()
-
-	if len(rows) == 0 {
-		return nil
-	}
-	w := sqlite.NewBatchWriter(db, `
-		INSERT OR REPLACE INTO telemetry_iface_buckets
-			(ts, iface_idx, name, bytes_in, bytes_out, flows_in, flows_out)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, batch)
-	for _, r := range rows {
-		if err := w.Add(r.ts, r.idx, r.name, r.bytesIn, r.bytesOut, r.flowsIn, r.flowsOut); err != nil {
-			return err
-		}
-	}
-	return w.Flush()
-}
 
 // WarmupIfaceRingFromDB restores the last 24h of ifaceRing from SQLite on startup.
 func WarmupIfaceRingFromDB(db *sql.DB) (int, error) {

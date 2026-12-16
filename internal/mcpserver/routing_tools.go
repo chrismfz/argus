@@ -97,7 +97,7 @@ func registerUpstreamTraffic(srv *mcp.Server, t Tools) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Annotations: readOnly,
 		Name:        "upstream_traffic",
-		Description: "Per-upstream-interface traffic from NetFlow: total and average in/out bits/s over the window, the peak minute, each upstream's share of total, and the top remote ASNs carried on it (the ASN split covers today since midnight). Answers 'how loaded is each upstream and who rides on it'. For live SNMP rates use interfaces.",
+		Description: "Per-upstream-interface traffic from NetFlow: total and average in/out bits/s over the window, the peak minute, each upstream's share of total, and the top remote ASNs carried on it (the ASN split covers the time since midnight or the last argus restart). Answers 'how loaded is each upstream and who rides on it'. For live SNMP rates use interfaces.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in upstreamTrafficInput) (*mcp.CallToolResult, any, error) {
 		v, err := t.UpstreamTraffic(in.Minutes, in.Top)
 		if err != nil {

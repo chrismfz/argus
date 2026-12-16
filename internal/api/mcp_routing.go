@@ -317,7 +317,7 @@ func mcpUpstreamTraffic(minutes, top int) (any, error) {
 		"minutes":         minutes,
 		"upstreams":       ups,
 		"asn_split_since": telemetry.Global.AccumulatorsSince().Unix(),
-		"note":            "rates are from NetFlow byte counts on upstream interfaces; top_asns_* cover the time since asn_split_since (daily reset), not the requested window.",
+		"note":            "rates are from NetFlow byte counts on upstream interfaces; top_asns_* cover the time since asn_split_since (the daily reset, or the last argus restart), not the requested window.",
 	}, nil
 }
 
@@ -502,9 +502,12 @@ func mcpASNRoutes(asn uint32, limit int) (any, error) {
 		if p.BestPath == nil {
 			continue
 		}
-		label := p.BestPath.Upstream
+		// BestPath.Upstream is the interface towards argus's own BGP peer
+		// (e.g. bridgeMain), the same for every prefix; label by the first
+		// AS-path hop instead, as top_asns and transit_overview do.
+		label := rwTransitLabel(p.BestPath.ASPath)
 		if label == "" {
-			label = rwTransitLabel(p.BestPath.ASPath)
+			label = "unknown"
 		}
 		upstreams[label]++
 		hops[len(p.BestPath.ASPath)]++
@@ -518,7 +521,7 @@ func mcpASNRoutes(asn uint32, limit int) (any, error) {
 		"asn":             asn,
 		"prefix_count":    total,
 		"returned":        len(res.Prefixes),
-		"by_upstream":     upstreams,
+		"by_transit":      upstreams,
 		"by_as_path_hops": hops,
 		"prefixes":        res.Prefixes,
 		"note":            "IPv4 unicast RIB of argus's BGP speaker (best path per prefix as the router exports it). Use route_lookup for the router's alternative paths.",

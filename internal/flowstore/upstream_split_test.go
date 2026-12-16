@@ -1,6 +1,7 @@
 package flowstore
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 )
@@ -36,7 +37,7 @@ func TestQueryASNUpstreamSplit(t *testing.T) {
 	insIfaceRow(t, db, base+7200, 6799, "out", "sfp1-Synapsecom", 99999)
 	insTimelineName(t, db, base, 24940, "HETZNER-AS")
 
-	res, err := QueryASNUpstreamSplit(db, base, base+3600, 10, "both", "")
+	res, err := QueryASNUpstreamSplit(context.Background(), db, base, base+3600, 10, "both", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestQueryASNUpstreamSplit(t *testing.T) {
 	}
 
 	// Excluding GR-IX (any spelling) leaves only transit bytes; OTE disappears.
-	res, err = QueryASNUpstreamSplit(db, base, base+3600, 10, "out", "gr-ix")
+	res, err = QueryASNUpstreamSplit(context.Background(), db, base, base+3600, 10, "out", "gr-ix")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +70,18 @@ func TestQueryASNUpstreamSplit(t *testing.T) {
 	}
 
 	// topN cut keeps the count of all ASNs.
-	res, _ = QueryASNUpstreamSplit(db, base, base+3600, 1, "both", "")
+	res, _ = QueryASNUpstreamSplit(context.Background(), db, base, base+3600, 1, "both", "")
 	if len(res.ASNs) != 1 || res.ASNCount != 3 {
 		t.Fatalf("topN: len=%d count=%d", len(res.ASNs), res.ASNCount)
+	}
+}
+
+func TestQueryASNUpstreamSplitCancelled(t *testing.T) {
+	db := openRollupDB(t)
+	insIfaceRow(t, db, 1_000_000_000, 1, "out", "sfp1-Synapsecom", 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := QueryASNUpstreamSplit(ctx, db, 0, 2_000_000_000, 10, "both", ""); err == nil {
+		t.Fatal("cancelled context must return an error")
 	}
 }

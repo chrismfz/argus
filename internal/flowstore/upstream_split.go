@@ -6,6 +6,7 @@ package flowstore
 // it is the right source for transit/peering decisions.
 
 import (
+	"context"
 	"database/sql"
 	"sort"
 	"strings"
@@ -61,9 +62,10 @@ func NormIfaceLabel(s string) string {
 // QueryASNUpstreamSplit sums flowstore_timeline_iface over [since, until) per
 // (ASN, dir, iface), drops interfaces whose normalised name contains
 // excludeIface (when set), ranks ASNs by dir and returns the top N with names.
-// The range scan uses the (ts, …) primary-key index; ~2M rows per day.
-func QueryASNUpstreamSplit(db *sql.DB, since, until int64, topN int, dir, excludeIface string) (*UpstreamSplitResult, error) {
-	rows, err := db.Query(`
+// The range scan uses the (ts, …) primary-key index; ~2M rows per day, so
+// callers should bound it with a ctx deadline (cancellation interrupts SQLite).
+func QueryASNUpstreamSplit(ctx context.Context, db *sql.DB, since, until int64, topN int, dir, excludeIface string) (*UpstreamSplitResult, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT asn, dir, iface, SUM(bytes)
 		FROM flowstore_timeline_iface
 		WHERE ts >= ? AND ts < ?
@@ -164,12 +166,12 @@ func QueryASNUpstreamSplit(db *sql.DB, since, until int64, topN int, dir, exclud
 	// Names live on flowstore_timeline (the iface table has none). Look up only
 	// the returned ASNs, via the (asn, ts) index.
 	if len(all) > 0 {
-		stmt, err := db.Prepare(`SELECT asn_name FROM flowstore_timeline
+		stmt, err := db.PrepareContext(ctx, `SELECT asn_name FROM flowstore_timeline
 			WHERE asn = ? AND ts >= ? AND asn_name <> '' ORDER BY ts DESC LIMIT 1`)
 		if err == nil {
 			for i := range all {
 				var name string
-				if stmt.QueryRow(all[i].ASN, since).Scan(&name) == nil {
+				if stmt.QueryRowContext(ctx, all[i].ASN, since).Scan(&name) == nil {
 					all[i].Name = name
 				}
 			}

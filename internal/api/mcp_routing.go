@@ -32,6 +32,11 @@ const (
 	mcpASNRoutesDefault   = 50
 	mcpASNRoutesMax       = 500
 	mcpProbeMaxPaths      = 8
+
+	// mcpTopASNsDeadline keeps the top_asns scan inside the API server's 30s
+	// WriteTimeout, so a too-wide window returns a clear tool error instead of
+	// a dropped connection.
+	mcpTopASNsDeadline = 25 * time.Second
 )
 
 func mcpRoutingTools(t *mcpserver.Tools) {
@@ -114,8 +119,13 @@ func mcpTopASNs(q mcpserver.TopASNQuery) (any, error) {
 	until := time.Now().Unix()
 	since := until - int64(hours)*3600
 
-	res, err := flowstore.QueryASNUpstreamSplit(DB, since, until, top, q.Dir, q.ExcludeUpstream)
+	ctx, cancel := context.WithTimeout(context.Background(), mcpTopASNsDeadline)
+	defer cancel()
+	res, err := flowstore.QueryASNUpstreamSplit(ctx, DB, since, until, top, q.Dir, q.ExcludeUpstream)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("top_asns over %dh did not finish within %s (the scan reads ~2M rows per day and is slower when the disk cache is cold); ask for fewer hours", hours, mcpTopASNsDeadline)
+		}
 		return nil, err
 	}
 

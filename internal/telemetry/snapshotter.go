@@ -274,9 +274,12 @@ func StartScheduler(ctx context.Context, db *sql.DB, bucketRetentionDays, writeB
 	log.Print("[telemetry] snapshot scheduler started")
 
 	// ── Ring persistence — flush every 5 minutes ──────────────────────────────
-	// Ingest buckets flows by arrival minute, so between two flushes only the
-	// minute that was current at the previous flush (possibly partial then) and
-	// the ones after it can change. Rewriting the whole 24h ring every tick
+	// Between two flushes only the minute that was current at the previous
+	// flush (possibly partial then), the ones after it, and the older minutes
+	// a long flow was spread back into (Aggregator.TakeOldestTouched, at most
+	// ingest.spread_max_minutes back) can change. Writes go through
+	// sqlite.BatchWriter: with spreading a flush rewrites ~30 minutes of the
+	// ASN ring (~40k rows). Rewriting the whole 24h ring every tick
 	// meant ~1.5M INSERT OR REPLACE per flush for the ASN table alone — the
 	// write amplification behind a multi-GB WAL and a file that kept growing.
 	//
@@ -291,21 +294,29 @@ func StartScheduler(ctx context.Context, db *sql.DB, bucketRetentionDays, writeB
 		since := initialSince
 		flush := func() {
 			start := minEpoch(time.Now())
+			from := since
+			if Global != nil {
+				if o := Global.TakeOldestTouched(); o > 0 && o < from {
+					from = o
+				}
+			}
 			ok := true
-			if err := PersistRing(db, since); err != nil {
+			if err := PersistRing(db, from, writeBatchRows); err != nil {
 				log.Printf("[telemetry] ring persist failed: %v", err)
 				ok = false
 			}
-			if err := PersistASNRing(db, since); err != nil {
+			if err := PersistASNRing(db, from, writeBatchRows); err != nil {
 				log.Printf("[telemetry] ASN ring persist failed: %v", err)
 				ok = false
 			}
-			if err := PersistIfaceRing(db, since); err != nil {
+			if err := PersistIfaceRing(db, from, writeBatchRows); err != nil {
 				log.Printf("[telemetry] iface ring persist failed: %v", err)
 				ok = false
 			}
-			if ok { // on failure keep the old watermark so the next flush retries
+			if ok {
 				since = start
+			} else { // keep the older watermark so the next flush retries
+				since = from
 			}
 		}
 		t := time.NewTicker(5 * time.Minute)

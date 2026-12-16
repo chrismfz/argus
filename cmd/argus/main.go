@@ -372,6 +372,7 @@ func main() {
 		log.Fatalf("[config] %v", err)
 	}
 	telemetry.Init(uint32(cfg.MyASN), myName, myNets, flowDir)
+	telemetry.Global.SetSpreadMaxMinutes(cfg.Ingest.SpreadMaxMinutes)
 
 	if err := telemetry.InitRingSchema(db); err != nil {
 		log.Printf("[telemetry] ring schema init failed: %v", err)
@@ -423,6 +424,7 @@ func main() {
 		MaxTrackedPorts:       cfg.Flowstore.MaxTrackedPorts,
 		DailyASNIfaceMinShare: cfg.Flowstore.DailyASNIfaceMinShare,
 		WriteBatchRows:        cfg.Storage.WriteBatchRows,
+		SpreadMaxMinutes:      cfg.Ingest.SpreadMaxMinutes,
 	}
 	var flowRanger cidranger.Ranger
 	if listener != nil {

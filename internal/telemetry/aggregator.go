@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"argus/internal/flowdir"
+	"argus/internal/flowspread"
 )
 
 const RingSize = 1440
@@ -29,6 +30,9 @@ type Record struct {
 	OutputInterface     uint32
 	InputInterfaceName  string
 	OutputInterfaceName string
+	// DurSec is how long the record covered (router end − start). Its bytes
+	// are spread over that many seconds ending at arrival; 0 = a point.
+	DurSec int64
 }
 
 // ── public types ──────────────────────────────────────────────────────────────
@@ -166,6 +170,48 @@ type Aggregator struct {
 	ports    map[uint16]uint64
 
 	lastReset time.Time
+
+	// spreadMaxSec caps how far back a record's bytes are spread (see
+	// flowspread); 0 = book in the arrival minute.
+	spreadMaxSec int64
+	// oldestTouched is the oldest minute Ingest changed since the last
+	// TakeOldestTouched, so the persister rewrites spread-into minutes too.
+	oldestTouched int64
+}
+
+// SetSpreadMaxMinutes applies ingest.spread_max_minutes (see config).
+func (a *Aggregator) SetSpreadMaxMinutes(m int) {
+	a.mu.Lock()
+	a.spreadMaxSec = flowspread.MaxSeconds(m)
+	a.mu.Unlock()
+}
+
+// TakeOldestTouched returns the oldest minute changed since the previous
+// call (0 = none) and resets the mark.
+func (a *Aggregator) TakeOldestTouched() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	o := a.oldestTouched
+	a.oldestTouched = 0
+	return o
+}
+
+// bucketAt returns the ring slot for minute ts, resetting it if it still
+// holds an older minute. A slot holding a newer minute (ts fell out of the
+// ring) is not used: ok = false. Caller holds a.mu.
+func (a *Aggregator) bucketAt(ts int64) (slot int, ok bool) {
+	slot = int((ts / 60) % RingSize)
+	b := &a.ring[slot]
+	if b.Ts == ts {
+		return slot, true
+	}
+	if b.Ts > ts {
+		return slot, false
+	}
+	*b = MinuteBucket{Ts: ts}
+	a.asnRing[slot] = make(map[uint32]*asnMinCount)
+	a.ifaceRing[slot] = make(map[uint32]*ifaceMinCount)
+	return slot, true
 }
 
 // Init sets Global. dir is the shared direction classifier (also used by
@@ -198,7 +244,6 @@ func Init(myASN uint32, myName string, myNets []*net.IPNet, dir *flowdir.Classif
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-func slotFor(t time.Time) int    { return int((t.Unix() / 60) % RingSize) }
 func minEpoch(t time.Time) int64 { return (t.Unix() / 60) * 60 }
 
 // classifyDirection delegates to the shared flowdir.Classifier so telemetry and
@@ -212,8 +257,6 @@ func (a *Aggregator) classifyDirection(rec *Record) (inbound, srcInMy, dstInMy b
 
 func (a *Aggregator) Ingest(rec *Record) {
 	now := time.Now()
-	slot := slotFor(now)
-	ts := minEpoch(now)
 
 	inbound, srcInMy, dstInMy := a.classifyDirection(rec)
 	Tap.ingest(rec, inbound, srcInMy, dstInMy)
@@ -221,61 +264,70 @@ func (a *Aggregator) Ingest(rec *Record) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	// ── time-series ring ──────────────────────────────────────────────────
-	b := &a.ring[slot]
-	if b.Ts != ts {
-		*b = MinuteBucket{Ts: ts}
-		a.asnRing[slot] = make(map[uint32]*asnMinCount)
-		a.ifaceRing[slot] = make(map[uint32]*ifaceMinCount)
-	}
-	if inbound {
-		b.BytesIn += rec.Bytes
-		b.FlowsIn++
-		b.PktsIn += rec.Packets
-	} else {
-		b.BytesOut += rec.Bytes
-		b.FlowsOut++
-		b.PktsOut += rec.Packets
-	}
-
-	// ── ASN ring ──────────────────────────────────────────────────────────
 	asn, asnName := rec.PeerSrcAS, rec.PeerSrcASName
 	if !inbound {
 		asn, asnName = rec.PeerDstAS, rec.PeerDstASName
 	}
-	if asn != 0 && asn != a.myASN {
-		am := a.asnRing[slot]
-		c, ok := am[asn]
-		if !ok {
-			c = &asnMinCount{name: asnName}
-			am[asn] = c
-		} else if c.name == "" && asnName != "" {
-			c.name = asnName
-		}
-		if inbound {
-			c.bytesIn += rec.Bytes
-			c.flowsIn++
-		} else {
-			c.bytesOut += rec.Bytes
-			c.flowsOut++
-		}
-	}
-
-	// ── Interface ring (upstream-only for the series, all for sankey) ─────
+	countASN := asn != 0 && asn != a.myASN
 	ifIdx := rec.InputInterface
 	ifName := rec.InputInterfaceName
 	if !inbound {
 		ifIdx = rec.OutputInterface
 		ifName = rec.OutputInterfaceName
 	}
-	if ifIdx != 0 {
-		// Store name
-		if ifName != "" {
-			a.ifaceNames[ifIdx] = ifName
+	if ifIdx != 0 && ifName != "" {
+		a.ifaceNames[ifIdx] = ifName
+	}
+	countIface := ifIdx != 0 && a.dir.CountsAsUpstream(rec.Exporter, ifIdx)
+
+	// ── minute rings: throughput, per-ASN, per-upstream-interface ─────────
+	// The record's bytes are spread over the minutes it covered; the flow
+	// itself is counted once, in its arrival minute (the last part).
+	end := now.Unix()
+	var buf [flowspread.MaxParts]flowspread.Part
+	parts := flowspread.Split(buf[:0], flowspread.Window(end, rec.DurSec, a.spreadMaxSec), end, 60, rec.Bytes, rec.Packets)
+	for i, p := range parts {
+		slot, ok := a.bucketAt(p.Ts)
+		if !ok {
+			continue
+		}
+		if a.oldestTouched == 0 || p.Ts < a.oldestTouched {
+			a.oldestTouched = p.Ts
+		}
+		var flows uint64
+		if i == len(parts)-1 {
+			flows = 1
+		}
+		b := &a.ring[slot]
+		if inbound {
+			b.BytesIn += p.Bytes
+			b.FlowsIn += flows
+			b.PktsIn += p.Packets
+		} else {
+			b.BytesOut += p.Bytes
+			b.FlowsOut += flows
+			b.PktsOut += p.Packets
 		}
 
-		// Only add to ring if it's an upstream interface
-		if a.dir.CountsAsUpstream(rec.Exporter, ifIdx) {
+		if countASN {
+			am := a.asnRing[slot]
+			c, ok := am[asn]
+			if !ok {
+				c = &asnMinCount{name: asnName}
+				am[asn] = c
+			} else if c.name == "" && asnName != "" {
+				c.name = asnName
+			}
+			if inbound {
+				c.bytesIn += p.Bytes
+				c.flowsIn += flows
+			} else {
+				c.bytesOut += p.Bytes
+				c.flowsOut += flows
+			}
+		}
+
+		if countIface {
 			im := a.ifaceRing[slot]
 			ic, ok := im[ifIdx]
 			if !ok {
@@ -285,14 +337,16 @@ func (a *Aggregator) Ingest(rec *Record) {
 				ic.name = ifName
 			}
 			if inbound {
-				ic.bytesIn += rec.Bytes
-				ic.flowsIn++
+				ic.bytesIn += p.Bytes
+				ic.flowsIn += flows
 			} else {
-				ic.bytesOut += rec.Bytes
-				ic.flowsOut++
+				ic.bytesOut += p.Bytes
+				ic.flowsOut += flows
 			}
 		}
+	}
 
+	if ifIdx != 0 {
 		// ASN→Interface mapping (for "via" column and sankey) — all upstream ifaces
 		if asn != 0 && asn != a.myASN && a.dir.CountsAsUpstream(rec.Exporter, ifIdx) {
 			k := ifaceAsnKey{ifIdx, asn, inbound}

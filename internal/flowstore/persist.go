@@ -165,9 +165,14 @@ func (s *Store) flush5m() error {
 
 	// Timeline rows.
 	tlStmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_timeline
+		INSERT INTO flowstore_timeline
 			(ts, asn, asn_name, dir, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir) DO UPDATE SET
+			asn_name = CASE WHEN excluded.asn_name != '' THEN excluded.asn_name ELSE asn_name END,
+			bytes    = bytes   + excluded.bytes,
+			packets  = packets + excluded.packets,
+			flows    = flows   + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -176,9 +181,11 @@ func (s *Store) flush5m() error {
 
 	// Interface-split rows.
 	ifStmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_timeline_iface
+		INSERT INTO flowstore_timeline_iface
 			(ts, asn, dir, iface, bytes)
 		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, iface) DO UPDATE SET
+			bytes = bytes + excluded.bytes
 	`)
 	if err != nil {
 		return err
@@ -364,9 +371,12 @@ func writeTopIPs(tx *sql.Tx, hk detailKey, ha *detailAccum, limit int) error {
 		entries = entries[:limit]
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_top_ips
+		INSERT INTO flowstore_top_ips
 			(ts, asn, dir, peer_ip, local_ip, proto, dst_port, country, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, peer_ip, local_ip, proto, dst_port) DO UPDATE SET
+			country = CASE WHEN excluded.country != '' THEN excluded.country ELSE country END,
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -405,9 +415,11 @@ func writeTopPrefixes(tx *sql.Tx, hk detailKey, ha *detailAccum, limit int) erro
 		entries = entries[:limit]
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_top_prefixes
+		INSERT INTO flowstore_top_prefixes
 			(ts, asn, dir, prefix, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, prefix) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -429,9 +441,11 @@ func writeProto(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 		return nil
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_proto
+		INSERT INTO flowstore_proto
 			(ts, asn, dir, proto, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, proto) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -453,9 +467,11 @@ func writeCountry(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 		return nil
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_country
+		INSERT INTO flowstore_country
 			(ts, asn, dir, country, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, country) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -492,9 +508,11 @@ func writePorts(tx *sql.Tx, hk detailKey, ha *detailAccum, limit int) error {
 		entries = entries[:limit]
 	}
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO flowstore_ports
+		INSERT INTO flowstore_ports
 			(ts, asn, dir, dst_port, bytes, packets, flows)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir, dst_port) DO UPDATE SET
+			bytes = bytes + excluded.bytes, packets = packets + excluded.packets, flows = flows + excluded.flows
 	`)
 	if err != nil {
 		return err
@@ -516,9 +534,17 @@ func writeTCPFlags(tx *sql.Tx, hk detailKey, ha *detailAccum) error {
 		return nil
 	}
 	_, err := tx.Exec(`
-		INSERT OR REPLACE INTO flowstore_tcp_flags
+		INSERT INTO flowstore_tcp_flags
 			(ts, asn, dir, tcp_flows, syn_count, ack_count, rst_count, fin_count, psh_count, urg_count)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(ts, asn, dir) DO UPDATE SET
+			tcp_flows = tcp_flows + excluded.tcp_flows,
+			syn_count = syn_count + excluded.syn_count,
+			ack_count = ack_count + excluded.ack_count,
+			rst_count = rst_count + excluded.rst_count,
+			fin_count = fin_count + excluded.fin_count,
+			psh_count = psh_count + excluded.psh_count,
+			urg_count = urg_count + excluded.urg_count
 	`,
 		hk.ts, hk.asn, hk.dir,
 		ha.tcpFlows,

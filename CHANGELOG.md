@@ -95,6 +95,32 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   `detections.sqlite` to expire on 2027-01-07 15:11 (+02:00).
 
 ### Fixed
+- **Flowstore kept only part of each bucket.** The 5-min and 30-min flushes ran
+  on tickers started at process start, not on bucket boundaries, so every
+  bucket was written by two flushes and the second one `INSERT OR REPLACE`d
+  the first. Only the bytes after the ticker's phase survived — 25–45% in
+  practice (24h outbound: ~1.0 TB in flowstore vs ~1.5 TB in telemetry). This
+  under-counted every flowstore consumer: the 5-min timeline, the detail
+  tables, the daily rollups, `top_asns`, `upstream_traffic` and the overview
+  networks table (shares between networks were roughly right; volumes were
+  not). Flushes now run on the bucket boundaries (+10s) and every flowstore
+  write adds to an existing row (`ON CONFLICT … DO UPDATE SET bytes = bytes +
+  excluded.bytes`). Data already on disk is not repaired.
+- **Long flows booked as one-minute spikes.** A router exports a long flow
+  once per active timeout (30 min on RouterOS), and argus put all of it in the
+  arrival minute: a 30-minute transfer at ~480 Mbps over GR-IX showed as a
+  108 GB minute, "14 Gbps" on a 1G port (1.45 Gbps as a 10-min average on the
+  overview). Each record's bytes are now spread evenly over the minutes it
+  covered (router end − start, anchored on argus' arrival time) in the
+  telemetry minute rings and the flowstore 5-min timeline; the flow is still
+  counted once, in its arrival minute. New `ingest.spread_max_minutes`
+  (default 30, set it ≥ the router's active timeout; 1 = off; negative = no
+  limit, max 64 buckets). Keep it under ~50 min: the daily rollups wait one
+  hour after midnight. The telemetry persister now also rewrites the past
+  minutes spreading changed, through `sqlite.BatchWriter`
+  (`storage.write_batch_rows`). The 30-min detail tables (top IPs, ports, …)
+  still book a record in its arrival bucket. The overview's "now" rate reads
+  slightly low for traffic in long flows that have not been exported yet.
 - **Expired blackholes are now unblocked in CFM by the cleanup ticker.**
   `CleanupExpiredBlackholes` withdrew the BGP route and deleted the row but
   never told CFM. Only the in-memory TTL timer in `HandleBlackhole` did, and

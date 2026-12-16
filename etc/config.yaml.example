@@ -267,12 +267,6 @@ ip_profile:
   cleanup_interval: 15m
   max_entries: 10000
 
-# ── Storage: aggregation caps & retention (Phase 1) ───────────────────────────
-# Every value is optional. Unset/0 = the defaults shown below (the historical
-# hardcoded values). Negative = unlimited (top-N / caps) or keep-forever
-# (retentions). Raising these keeps more information at the cost of disk —
-# argus logs its SQLite footprint at startup so you can watch the effect.
-
 overview:
   # The /overview front page. List your upstream interfaces (names as the
   # router exports them) to label them, mark transit vs IX, and draw
@@ -289,6 +283,18 @@ overview:
   networks_cache_seconds: 300   # cache of the "top networks" table; negative = no cache
   insight_min_gb_per_day: 10    # networks below this are never raised as routing insights
   insight_transit_share_pct: 90 # "mostly via transit" threshold for insights
+
+ingest:
+  # A router exports a long flow once per active timeout (30 min on RouterOS),
+  # so booking it in its arrival minute makes a 30-minute transfer look like a
+  # one-minute spike. argus spreads each record over the minutes it covered.
+  spread_max_minutes: 30        # >= the router's active flow timeout; 1 = off; negative = no limit
+
+# ── Storage: aggregation caps & retention (Phase 1) ───────────────────────────
+# Every value is optional. Unset/0 = the defaults shown below (the historical
+# hardcoded values). Negative = unlimited (top-N / caps) or keep-forever
+# (retentions). Raising these keeps more information at the cost of disk —
+# argus logs its SQLite footprint at startup so you can watch the effect.
 
 flowstore:
   retention_days: 7            # 30-min detail tables (top IPs/prefixes/ports, proto, country, TCP flags)

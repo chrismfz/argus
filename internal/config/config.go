@@ -215,6 +215,7 @@ type Config struct {
 	Storage   StorageConfig   `yaml:"storage"`
 	MailWatch MailWatchConfig `yaml:"mailwatch"`
 	Overview  OverviewConfig  `yaml:"overview"`
+	Ingest    IngestConfig    `yaml:"ingest"`
 
 	ProtectionFeeds ProtectionFeedsConfig `yaml:"protection_feeds"`
 }
@@ -328,9 +329,6 @@ type FlowLogConfig struct {
 	BatchSize  int     `yaml:"batch_size"`  // rows per insert transaction, default 1000
 }
 
-// FlowstoreConfig controls how much per-ASN aggregate data survives to SQLite.
-// Zero values mean "use the default"; -1 means unlimited (top-N caps) or
-// keep-forever (retentions). See ROADMAP Phase 1.
 // OverviewConfig drives the /overview page (network front page).
 type OverviewConfig struct {
 	// Uplinks names, labels and classifies the upstream interfaces the page
@@ -356,6 +354,9 @@ type OverviewUplink struct {
 	CapacityMbps float64 `yaml:"capacity_mbps"` // 0 = unknown (no utilisation bar)
 }
 
+// FlowstoreConfig controls how much per-ASN aggregate data survives to SQLite.
+// Zero values mean "use the default"; -1 means unlimited (top-N caps) or
+// keep-forever (retentions). See ROADMAP Phase 1.
 type FlowstoreConfig struct {
 	RetentionDays         int `yaml:"retention_days"`          // detail tables (top IPs/prefixes/ports/…), default 7
 	TimelineRetentionDays int `yaml:"timeline_retention_days"` // 5-min timeline tables, default 30
@@ -370,6 +371,18 @@ type FlowstoreConfig struct {
 	// bytes are folded into one "others" row in flowstore_daily_asn_iface.
 	// Default 1e-6; negative keeps every ASN.
 	DailyASNIfaceMinShare float64 `yaml:"daily_asn_iface_min_share"`
+}
+
+// IngestConfig controls how flow records are booked into time buckets.
+type IngestConfig struct {
+	// SpreadMaxMinutes: a flow record's bytes are spread evenly over the
+	// minutes it covered (its duration, ending at arrival) in the telemetry
+	// minute ring and the flowstore 5-min timeline, instead of all landing in
+	// the export minute. Set it to the router's active flow timeout or above.
+	// Longer records are spread over the newest SpreadMaxMinutes. 0 = 30;
+	// 1 = no spreading (the old behaviour); negative = no limit (still at most
+	// 64 buckets per record).
+	SpreadMaxMinutes int `yaml:"spread_max_minutes"`
 }
 
 // TelemetryConfig controls the minute-bucket time series retention.
@@ -497,6 +510,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if cfg.IPProfile.MaxEntries <= 0 {
 		cfg.IPProfile.MaxEntries = 10_000
+	}
+	if cfg.Ingest.SpreadMaxMinutes == 0 {
+		cfg.Ingest.SpreadMaxMinutes = 30
 	}
 	if cfg.Overview.NetworksCacheSeconds == 0 {
 		cfg.Overview.NetworksCacheSeconds = 300

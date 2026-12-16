@@ -42,6 +42,7 @@ internal/enrich/      GeoIP (MaxMind), rDNS/PTR, SNMP iface names, ASN intel
 internal/bgp/         embedded GoBGP speaker: receives full RIB, announces blackholes
 internal/bgpstate/    RIB state + AS-path lookups        internal/rib/  RIB watcher
 internal/flowdir/     shared inbound/outbound direction classifier (used by ↓)
+internal/flowspread/  spreads a flow record's bytes over the minutes it covered
 internal/telemetry/   in-memory 1440-min ring buffers + snapshots → SQLite
 internal/flowstore/   per-ASN aggregates → SQLite (5-min timeline, 30-min detail tables)
 internal/flowlog/     optional raw 5-tuple flow log → dedicated flows.sqlite (size-capped)
@@ -102,6 +103,14 @@ engine) → SQLite + dashboard + BGP blackhole actions.
 - flowstore's detail tables flush every **30 minutes** (1800s buckets). They were
   historically called "hourly"; Go identifiers now say "detail" but the on-disk
   table names (`flowstore_top_ips` etc.) keep their original names.
+- flowstore flushes run on bucket boundaries and every flowstore write is an
+  additive upsert (a bucket can be written more than once: restarts, and
+  flows spread back by `internal/flowspread`). Never go back to
+  `INSERT OR REPLACE` there — unaligned flushes replacing each other kept only
+  25–45% of the bytes until 2026-12.
+- Flow records are booked over their duration (`internal/flowspread`), not
+  in the export minute, in telemetry and the flowstore timeline. Anything new
+  that buckets bytes by time should do the same.
 - `detection` `slack` rule action is not implemented — it logs a one-time "not
   implemented" warning (real wiring is ROADMAP Phase 4, Alerting v2).
 - Test coverage is growing but still thin: `internal/api`, `internal/config`,

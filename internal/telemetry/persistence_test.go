@@ -66,13 +66,13 @@ func TestPersistSinceWritesOnlyNewMinutes(t *testing.T) {
 
 	persistAll := func(db *sql.DB, since int64) {
 		t.Helper()
-		if err := PersistRing(db, since); err != nil {
+		if err := PersistRing(db, since, 0); err != nil {
 			t.Fatalf("PersistRing: %v", err)
 		}
-		if err := PersistASNRing(db, since); err != nil {
+		if err := PersistASNRing(db, since, 0); err != nil {
 			t.Fatalf("PersistASNRing: %v", err)
 		}
-		if err := PersistIfaceRing(db, since); err != nil {
+		if err := PersistIfaceRing(db, since, 0); err != nil {
 			t.Fatalf("PersistIfaceRing: %v", err)
 		}
 	}

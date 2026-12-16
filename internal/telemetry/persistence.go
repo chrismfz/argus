@@ -68,7 +68,7 @@ func InitIfaceRingSchema(db *sql.DB) error {
 
 // PersistRing writes the non-zero ring buckets whose minute is >= since to
 // SQLite (since <= 0 writes the whole ring). See persistSince in snapshotter.go.
-func PersistRing(db *sql.DB, since int64) error {
+func PersistRing(db *sql.DB, since int64, batch int) error {
 	if Global == nil {
 		return nil
 	}
@@ -76,31 +76,22 @@ func PersistRing(db *sql.DB, since int64) error {
 	if len(buckets) == 0 {
 		return nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`
+	w := sqlite.NewBatchWriter(db, `
 		INSERT OR REPLACE INTO telemetry_buckets
 			(ts, bytes_in, bytes_out, flows_in, flows_out, pkts_in, pkts_out)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	`, batch)
 	for _, b := range buckets {
 		if b.Ts == 0 || b.Ts < since {
 			continue
 		}
-		if _, err := stmt.Exec(b.Ts,
+		if err := w.Add(b.Ts,
 			b.BytesIn, b.BytesOut, b.FlowsIn, b.FlowsOut, b.PktsIn, b.PktsOut,
 		); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return w.Flush()
 }
 
 // WarmupRingFromDB restores throughput ring buckets from SQLite on startup.
@@ -136,7 +127,7 @@ func WarmupRingFromDB(db *sql.DB) (int, error) {
 
 // PersistASNRing writes the asnRing buckets whose minute is >= since to SQLite
 // (since <= 0 writes the whole ring).
-func PersistASNRing(db *sql.DB, since int64) error {
+func PersistASNRing(db *sql.DB, since int64, batch int) error {
 	if Global == nil {
 		return nil
 	}
@@ -171,26 +162,17 @@ func PersistASNRing(db *sql.DB, since int64) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`
+	w := sqlite.NewBatchWriter(db, `
 		INSERT OR REPLACE INTO telemetry_asn_buckets
 			(ts, asn, name, bytes_in, bytes_out, flows_in, flows_out)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	`, batch)
 	for _, r := range rows {
-		if _, err := stmt.Exec(r.ts, r.asn, r.name, r.bytesIn, r.bytesOut, r.flowsIn, r.flowsOut); err != nil {
+		if err := w.Add(r.ts, r.asn, r.name, r.bytesIn, r.bytesOut, r.flowsIn, r.flowsOut); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return w.Flush()
 }
 
 // WarmupASNRingFromDB restores the last 24h of asnRing from SQLite on startup.
@@ -261,7 +243,7 @@ func WarmupASNRingFromDB(db *sql.DB) (int, error) {
 
 // PersistIfaceRing writes the ifaceRing buckets whose minute is >= since to
 // SQLite (since <= 0 writes the whole ring).
-func PersistIfaceRing(db *sql.DB, since int64) error {
+func PersistIfaceRing(db *sql.DB, since int64, batch int) error {
 	if Global == nil {
 		return nil
 	}
@@ -295,26 +277,17 @@ func PersistIfaceRing(db *sql.DB, since int64) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`
+	w := sqlite.NewBatchWriter(db, `
 		INSERT OR REPLACE INTO telemetry_iface_buckets
 			(ts, iface_idx, name, bytes_in, bytes_out, flows_in, flows_out)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	`, batch)
 	for _, r := range rows {
-		if _, err := stmt.Exec(r.ts, r.idx, r.name, r.bytesIn, r.bytesOut, r.flowsIn, r.flowsOut); err != nil {
+		if err := w.Add(r.ts, r.idx, r.name, r.bytesIn, r.bytesOut, r.flowsIn, r.flowsOut); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return w.Flush()
 }
 
 // WarmupIfaceRingFromDB restores the last 24h of ifaceRing from SQLite on startup.

@@ -27,6 +27,7 @@ import (
 
 	"argus/internal/enrich"
 	"argus/internal/flowdir"
+	"argus/internal/flowspread"
 	"argus/internal/sqlite"
 	"github.com/yl2chen/cidranger"
 )
@@ -53,6 +54,9 @@ type FlowEvent struct {
 	DstPort             uint16
 	Bytes               uint64
 	Packets             uint64
+	// DurSec is how long the record covered (router end − start); the 5-min
+	// timeline spreads its bytes over that span ending at arrival.
+	DurSec int64
 }
 
 // Global is the package-level Store singleton, initialised by Init.
@@ -82,6 +86,10 @@ type Settings struct {
 	// Rows per write transaction for the detail flush, the daily rollup and
 	// the prunes (storage.write_batch_rows). Negative = unbatched.
 	WriteBatchRows int
+	// SpreadMaxMinutes is ingest.spread_max_minutes: how far back a record's
+	// bytes are spread over the 5-min timeline. 0 = 30, 1 = no spreading,
+	// negative = no limit (still at most flowspread.MaxParts buckets).
+	SpreadMaxMinutes int
 }
 
 // DefaultSettings are the pre-Phase-1 hardcoded values (plus the Phase-2 daily
@@ -99,6 +107,7 @@ func DefaultSettings() Settings {
 		MaxTrackedPorts:       500,
 		DailyASNIfaceMinShare: 1e-6,
 		WriteBatchRows:        sqlite.DefaultWriteBatchRows,
+		SpreadMaxMinutes:      30,
 	}
 }
 
@@ -124,6 +133,7 @@ func (st Settings) withDefaults() Settings {
 		st.DailyASNIfaceMinShare = d.DailyASNIfaceMinShare
 	}
 	def(&st.WriteBatchRows, d.WriteBatchRows)
+	def(&st.SpreadMaxMinutes, d.SpreadMaxMinutes)
 	return st
 }
 
@@ -351,23 +361,40 @@ func (s *Store) rollupAndPrune() {
 	log.Printf("[flowstore] rollup+prune done in %s", time.Since(start).Round(time.Second))
 }
 
-// loop runs the 5-min and 30-min flush tickers.
+// flushLag is how long after a bucket boundary the flushes run, so flows
+// arriving just before the boundary are in.
+const flushLag = 10 * time.Second
+
+// untilNextBoundary is the wait until the next multiple of period plus lag.
+func untilNextBoundary(now time.Time, period, lag time.Duration) time.Duration {
+	next := now.Add(-lag).Truncate(period).Add(period + lag)
+	return next.Sub(now)
+}
+
+// loop runs the 5-min and 30-min flushes, aligned to their bucket
+// boundaries (+flushLag). Unaligned tickers split every bucket across two
+// flushes, and the second one used to REPLACE the first's rows: flowstore
+// kept only the part of each bucket after the ticker's phase (25–45% of the
+// bytes in practice). The writes are additive now, and alignment keeps each
+// bucket to one flush, so the detail tables' top-N caps hold per bucket.
 func (s *Store) loop() {
-	tick5m := time.NewTicker(5 * time.Minute)
-	tickDetail := time.NewTicker(30 * time.Minute)
-	defer tick5m.Stop()
-	defer tickDetail.Stop()
+	t5m := time.NewTimer(untilNextBoundary(time.Now(), 5*time.Minute, flushLag))
+	tDetail := time.NewTimer(untilNextBoundary(time.Now(), 30*time.Minute, flushLag))
+	defer t5m.Stop()
+	defer tDetail.Stop()
 
 	for {
 		select {
-		case <-tick5m.C:
+		case <-t5m.C:
 			if err := s.flush5m(); err != nil {
 				log.Printf("[flowstore] flush5m: %v", err)
 			}
-		case <-tickDetail.C:
+			t5m.Reset(untilNextBoundary(time.Now(), 5*time.Minute, flushLag))
+		case <-tDetail.C:
 			if err := s.flushDetail(); err != nil {
 				log.Printf("[flowstore] flushDetail: %v", err)
 			}
+			tDetail.Reset(untilNextBoundary(time.Now(), 30*time.Minute, flushLag))
 		}
 	}
 }
@@ -407,7 +434,6 @@ func (s *Store) Accumulate(rec *FlowEvent) {
 	}
 
 	now := time.Now()
-	ts5 := (now.Unix() / 300) * 300
 	tsDetail := (now.Unix() / 1800) * 1800
 
 	s.mu.Lock()
@@ -430,20 +456,31 @@ func (s *Store) Accumulate(rec *FlowEvent) {
 	}
 
 	// ── 5-min timeline ────────────────────────────────────────────────────────
-	tk := tlKey{ts5, peerASN, dir}
-	tv := s.tl[tk]
-	if tv == nil {
-		tv = &tlVal{asnName: peerASNName}
-		s.tl[tk] = tv
-	}
-	tv.bytes += rec.Bytes
-	tv.packets += rec.Packets
-	tv.flows++
-	if ifaceName != "" {
-		if tv.ifaces == nil {
-			tv.ifaces = make(map[string]uint64)
+	// Bytes are spread over the 5-min buckets the record covered (a 30-min
+	// active-timeout export would otherwise land in one bucket); the flow is
+	// counted once, in the arrival bucket. Past buckets may already be on
+	// disk: flush5m adds to them (upsert), it never replaces.
+	var buf [flowspread.MaxParts]flowspread.Part
+	end := now.Unix()
+	parts := flowspread.Split(buf[:0], flowspread.Window(end, rec.DurSec, flowspread.MaxSeconds(s.limits.SpreadMaxMinutes)), end, 300, rec.Bytes, rec.Packets)
+	for i, p := range parts {
+		tk := tlKey{p.Ts, peerASN, dir}
+		tv := s.tl[tk]
+		if tv == nil {
+			tv = &tlVal{asnName: peerASNName}
+			s.tl[tk] = tv
 		}
-		tv.ifaces[ifaceName] += rec.Bytes
+		tv.bytes += p.Bytes
+		tv.packets += p.Packets
+		if i == len(parts)-1 {
+			tv.flows++
+		}
+		if ifaceName != "" {
+			if tv.ifaces == nil {
+				tv.ifaces = make(map[string]uint64)
+			}
+			tv.ifaces[ifaceName] += p.Bytes
+		}
 	}
 
 	// ── 30-min detail accumulators ────────────────────────────────────────────

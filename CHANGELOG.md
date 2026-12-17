@@ -95,6 +95,15 @@ Every behavior-changing PR must add an entry under **Unreleased**.
   `detections.sqlite` to expire on 2027-01-07 15:11 (+02:00).
 
 ### Fixed
+- **argus could blackhole itself.** A scan from the argus host (nmap from the
+  VM, 2026-12-17) matched `generic_scanner`, and argus announced its own /32.
+  The router then dropped the BGP keepalives, so the session flapped every
+  ~98s, and RouterOS REST and CFM heartbeats failed until the 4h TTL ran out.
+  argus' own addresses (host interfaces, BGP listen_ip / router_id / peer_ip,
+  the RouterOS API host) are now always on the protection list, apart from
+  the editable exclusions. A stored blackhole of one of them is withdrawn
+  within a minute of startup. New knob `self_protection.enabled` (default
+  true).
 - **Flowstore kept only part of each bucket.** The 5-min and 30-min flushes ran
   on tickers started at process start, not on bucket boundaries, so every
   bucket was written by two flushes and the second one `INSERT OR REPLACE`d

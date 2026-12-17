@@ -367,6 +367,13 @@ mailwatch:
     baseline_window: 168h    # how far back the p95 looks
     cooldown: 1h             # per (sender, port, kind)
 
+# argus' own addresses are never blackholed: the host's interface addresses,
+# bgp.bgp_listener listen_ip / router_id / peer_ip and the routeros.address host
+# (literal IPs only; hostnames are not resolved). Blackholing the argus host cuts
+# its own BGP session (the router drops the keepalives). Default on.
+self_protection:
+  enabled: true
+
 # Published CDN edge ranges kept on the detection protection list (never
 # blackholed). Fetched every `refresh`, cached in `cache_dir`; an answer outside
 # the guards (public CIDRs no broader than /12 v4 // /28 v6, min/max prefixes,

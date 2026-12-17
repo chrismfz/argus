@@ -218,6 +218,19 @@ type Config struct {
 	Ingest    IngestConfig    `yaml:"ingest"`
 
 	ProtectionFeeds ProtectionFeedsConfig `yaml:"protection_feeds"`
+	SelfProtection  SelfProtectionConfig  `yaml:"self_protection"`
+}
+
+// SelfProtectionConfig: argus' own addresses (host interfaces, the BGP
+// listen_ip / router_id / peer_ip, the RouterOS API host) are kept on the
+// protection list so a detection rule can never blackhole argus itself.
+type SelfProtectionConfig struct {
+	Enabled *bool `yaml:"enabled"` // default true
+}
+
+// SelfProtectionEnabled reports whether argus' own addresses are protected.
+func (c *Config) SelfProtectionEnabled() bool {
+	return c.SelfProtection.Enabled == nil || *c.SelfProtection.Enabled
 }
 
 // ProtectionFeedsConfig: published ranges (CDN edges) fetched on a timer and

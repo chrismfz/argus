@@ -445,6 +445,9 @@ func main() {
 	} else {
 		log.Printf("[SAFEGUARD] protection list loaded from %s", protPath)
 	}
+	if cfg.SelfProtectionEnabled() {
+		setSelfProtection(cfg)
+	}
 	// ── Protection feeds (CDN edge ranges) ───────────────────────────────────
 	// The cache is applied synchronously, before blackholes are restored, so a
 	// protected range is never re-announced; the 60s ticker below withdraws

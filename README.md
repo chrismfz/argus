@@ -90,6 +90,8 @@ blackhole_time: [14400, 28800, 57600, 86400, 2592000]
 
 **Protection list** (`etc/exclude.detections.conf`) — IPs and CIDRs never blackholed, hot-reloaded via fsnotify
 
+**Self-protection** (`self_protection:`, on by default): argus' own addresses are never blackholed: the host's interface addresses, `bgp.bgp_listener` `listen_ip` / `router_id` / `peer_ip`, and the `routeros.address` host (literal IPs only; hostnames are not resolved). Blackholing the argus host would cut its own BGP session, since the router drops the keepalives and the session flaps until the TTL runs out. Skips are recorded in `blackhole_events` as `protection: protected (argus itself: …)`. The list is logged at startup (`[SAFEGUARD] self-protection: …`).
+
 **Protection feeds** (`protection_feeds:`, on by default): published CDN edge ranges are kept on the protection list automatically. The default feed is Cloudflare's.
 - **Why:** an edge talks to many of your IPs on 80/443 for its visitors, so horizontal-scan rules match it. Blackholing it stops no attacker and breaks every site behind it for that edge's visitors.
 - **Refresh:** argus fetches each feed every `refresh` (24h) and caches it in `cache_dir`, so a restart without network still protects. A failed or refused refresh is retried after `retry_min` (5m), doubling up to `refresh`.

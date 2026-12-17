@@ -90,7 +90,8 @@ engine) → SQLite + dashboard + BGP blackhole actions.
    `flowstore.classifyInbound` delegate to it. Change the behaviour there, with tests
    (`flowdir_test.go`); never re-inline a second copy.
 8. **Safety around blackholing.** Anything that announces BGP routes must respect the
-   protection list (`etc/exclude.detections.conf`), TTL escalation, and write to
+   protection list (`etc/exclude.detections.conf`, plus argus' own addresses via
+   `self_protection` — see `detection/self_protection.go`), TTL escalation, and write to
    `blackhole_events`. Never widen a blackhole beyond /32 (v4) / /128 (v6) without an
    explicit, reviewed feature.
 9. **Secrets.** Never commit real tokens, SNMP communities, or passwords — examples use

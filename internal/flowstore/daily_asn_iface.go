@@ -77,7 +77,12 @@ func (s *Store) asnIfaceOldestDay(today int64) int64 {
 // Like rollupDaily it must run before the timeline prune, and an error means
 // the caller must skip that prune.
 func (s *Store) rollupASNIface() error {
-	now := time.Now().UTC().Unix()
+	return s.rollupASNIfaceAt(time.Now().UTC().Unix())
+}
+
+// rollupASNIfaceAt is rollupASNIface with the clock passed in (unix seconds),
+// so tests can pin "now" instead of depending on the time of day.
+func (s *Store) rollupASNIfaceAt(now int64) error {
 	var minTS sql.NullInt64
 	if err := s.db.QueryRow(`SELECT MIN(ts) FROM flowstore_timeline_iface`).Scan(&minTS); err != nil {
 		return err
@@ -187,11 +192,16 @@ func (s *Store) rollupASNIfaceDay(day int64) error {
 // daily_retention_days (negative keeps forever). Markers go first so the query
 // never reads a half-pruned day from the rollup.
 func (s *Store) pruneASNIface() {
+	s.pruneASNIfaceAt(time.Now().UTC().Unix())
+}
+
+// pruneASNIfaceAt is pruneASNIface with the clock passed in (unix seconds).
+func (s *Store) pruneASNIfaceAt(now int64) {
 	r := s.limits.DailyRetentionDays
 	if r < 0 {
 		return
 	}
-	cutoff := dayStart(time.Now().UTC().Unix()) - int64(r)*daySeconds
+	cutoff := dayStart(now) - int64(r)*daySeconds
 	if _, err := s.db.Exec(`DELETE FROM flowstore_daily_asn_iface_done WHERE day < ?`, cutoff); err != nil {
 		log.Printf("[flowstore] prune flowstore_daily_asn_iface_done: %v", err)
 		return

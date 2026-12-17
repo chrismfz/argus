@@ -28,11 +28,39 @@ func countQ(t *testing.T, db *sql.DB, q string, args ...any) int {
 	return n
 }
 
+// testNow pins the rollup clock for these tests: midday UTC, well past
+// rollupGraceSeconds after the previous day ended, so "yesterday" is always
+// settled no matter when the tests run (they used to fail 00:00–01:00 UTC).
+var testNow = time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC).Unix()
+
+// TestRollupASNIfaceGrace checks a just-ended day waits rollupGraceSeconds
+// before it is rolled: at 00:30 UTC yesterday is not rolled, at 01:00 it is.
+func TestRollupASNIfaceGrace(t *testing.T) {
+	db := openRollupDB(t)
+	s := &Store{db: db, limits: Settings{}.withDefaults()}
+	today := dayStart(testNow)
+	yesterday := today - daySeconds
+	insIfaceRow(t, db, yesterday, 24940, "out", "sfp1-Synapsecom", 100)
+
+	if err := s.rollupASNIfaceAt(today + 1800); err != nil { // 00:30
+		t.Fatal(err)
+	}
+	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface_done`); n != 0 {
+		t.Fatalf("yesterday rolled inside the grace period (%d markers)", n)
+	}
+	if err := s.rollupASNIfaceAt(today + rollupGraceSeconds); err != nil { // 01:00
+		t.Fatal(err)
+	}
+	if b := asnIfaceBytes(t, db, yesterday, 24940, "out", "sfp1-Synapsecom"); b != 100 {
+		t.Fatalf("yesterday after grace = %d, want 100", b)
+	}
+}
+
 func TestRollupASNIfaceIdempotent(t *testing.T) {
 	db := openRollupDB(t)
 	s := &Store{db: db, limits: Settings{}.withDefaults()}
 
-	today := dayStart(time.Now().UTC().Unix())
+	today := dayStart(testNow)
 	d1, d2 := today-2*daySeconds, today-daySeconds
 	// The oldest timeline row is mid-day on d0: d0's start is "already pruned",
 	// so it must not be rolled as if complete.
@@ -46,7 +74,7 @@ func TestRollupASNIfaceIdempotent(t *testing.T) {
 	insIfaceRow(t, db, d2+600, 13335, "out", "sfp2-GRIX", 900)
 
 	for i := 0; i < 2; i++ { // second run must be a no-op
-		if err := s.rollupASNIface(); err != nil {
+		if err := s.rollupASNIfaceAt(testNow); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
 		if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 4 {
@@ -74,7 +102,7 @@ func TestRollupASNIfaceIdempotent(t *testing.T) {
 	// not duplicated.
 	db.Exec(`DELETE FROM flowstore_daily_asn_iface_done WHERE day=?`, d1)
 	insIfaceRow(t, db, d1+600, 24940, "out", "sfp1-Synapsecom", 1000)
-	if err := s.rollupASNIface(); err != nil {
+	if err := s.rollupASNIfaceAt(testNow); err != nil {
 		t.Fatal(err)
 	}
 	if b := asnIfaceBytes(t, db, d1, 24940, "out", "sfp1-Synapsecom"); b != 1150 {
@@ -89,11 +117,11 @@ func TestPruneASNIface(t *testing.T) {
 	db := openRollupDB(t)
 	s := &Store{db: db, limits: Settings{DailyRetentionDays: 2}.withDefaults()}
 
-	today := dayStart(time.Now().UTC().Unix())
+	today := dayStart(testNow)
 	for d := today - 5*daySeconds; d < today; d += daySeconds {
 		insIfaceRow(t, db, d, 1, "in", "x", 10)
 	}
-	if err := s.rollupASNIface(); err != nil {
+	if err := s.rollupASNIfaceAt(testNow); err != nil {
 		t.Fatal(err)
 	}
 	// Retention 2 days: only today-2 and today-1 are ever rolled.
@@ -103,8 +131,8 @@ func TestPruneASNIface(t *testing.T) {
 	// Retention shrinks to 1 day: prune drops rows and markers together, and a
 	// later rollup does not re-roll the pruned day.
 	s.limits.DailyRetentionDays = 1
-	s.pruneASNIface()
-	if err := s.rollupASNIface(); err != nil {
+	s.pruneASNIfaceAt(testNow)
+	if err := s.rollupASNIfaceAt(testNow); err != nil {
 		t.Fatal(err)
 	}
 	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 1 {
@@ -116,7 +144,7 @@ func TestPruneASNIface(t *testing.T) {
 
 	// Negative retention keeps everything.
 	s.limits.DailyRetentionDays = -1
-	s.pruneASNIface()
+	s.pruneASNIfaceAt(testNow)
 	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 1 {
 		t.Fatalf("negative retention pruned rows: %d left", n)
 	}
@@ -128,7 +156,7 @@ func TestPruneASNIface(t *testing.T) {
 func TestQueryASNUpstreamSplitMixed(t *testing.T) {
 	db := openRollupDB(t)
 	s := &Store{db: db, limits: Settings{}.withDefaults()}
-	now := time.Now().UTC().Unix()
+	now := testNow
 	today := dayStart(now)
 	d1, d2 := today-2*daySeconds, today-daySeconds
 
@@ -148,7 +176,7 @@ func TestQueryASNUpstreamSplitMixed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.rollupASNIface(); err != nil {
+	if err := s.rollupASNIfaceAt(testNow); err != nil {
 		t.Fatal(err)
 	}
 	rolled, _ := asnIfaceRolledDays(context.Background(), db, since, until)
@@ -234,7 +262,7 @@ func TestASNIfaceOldestWholeDay(t *testing.T) {
 func TestRollupASNIfaceFoldsTail(t *testing.T) {
 	db := openRollupDB(t)
 	s := &Store{db: db, limits: Settings{DailyASNIfaceMinShare: 1e-3}.withDefaults()}
-	today := dayStart(time.Now().UTC().Unix())
+	today := dayStart(testNow)
 	d := today - daySeconds
 	insIfaceRow(t, db, d, 6799, "out", "sfp2-GRIX", 1_000_000)
 	insIfaceRow(t, db, d, 24940, "out", "sfp1-Synapsecom", 500_000)
@@ -248,7 +276,7 @@ func TestRollupASNIfaceFoldsTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.rollupASNIface(); err != nil {
+	if err := s.rollupASNIfaceAt(testNow); err != nil {
 		t.Fatal(err)
 	}
 	if n := countQ(t, db, `SELECT COUNT(*) FROM flowstore_daily_asn_iface`); n != 4 {
@@ -281,7 +309,7 @@ func TestRollupASNIfaceFoldsTail(t *testing.T) {
 	s2 := &Store{db: db2, limits: Settings{DailyASNIfaceMinShare: -1}.withDefaults()}
 	insIfaceRow(t, db2, d, 6799, "out", "x", 1_000_000)
 	insIfaceRow(t, db2, d, 64512, "out", "x", 1)
-	if err := s2.rollupASNIface(); err != nil {
+	if err := s2.rollupASNIfaceAt(testNow); err != nil {
 		t.Fatal(err)
 	}
 	if n := countQ(t, db2, `SELECT COUNT(*) FROM flowstore_daily_asn_iface WHERE asn=?`, ASNOthers); n != 0 {

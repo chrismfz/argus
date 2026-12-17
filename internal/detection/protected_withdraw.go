@@ -64,7 +64,9 @@ func withdrawProtectedBlackholes(db *sql.DB, reporter Reporter, withdraw func(pr
 	n := 0
 	for _, r := range protected {
 		why := "detection exclusion"
-		if f := ProtectingFeed(prefixIP(r.prefix)); f != "" {
+		if w := ProtectingSelf(prefixIP(r.prefix)); w != "" {
+			why = "argus itself (" + w + ")"
+		} else if f := ProtectingFeed(prefixIP(r.prefix)); f != "" {
 			why = "protection feed " + f
 		}
 		if err := withdraw(r.prefix); err != nil {

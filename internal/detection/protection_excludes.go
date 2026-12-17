@@ -22,6 +22,9 @@ var (
 	// apart from the exclusions above, which LoadProtectedFromDB replaces
 	// wholesale on every reload.
 	feedPrefixes = map[string][]*net.IPNet{}
+
+	// argus' own addresses (canonical IP → what it is), see self_protection.go.
+	selfIPs = map[string]string{}
 )
 
 // SetFeedProtected replaces the ranges of one protection feed.
@@ -127,6 +130,9 @@ func IsProtected(ipStr string) bool {
 	if ip == nil {
 		return false
 	}
+	if _, ok := selfIPs[ip.String()]; ok {
+		return true
+	}
 	for _, n := range protectedPrefixes {
 		if n.Contains(ip) {
 			return true
@@ -142,6 +148,9 @@ func ShouldExecuteBlackhole(ruleName, ip string) (ok bool, reason string) {
 		return false, "empty-target"
 	}
 	if IsProtected(ip) {
+		if w := ProtectingSelf(ip); w != "" {
+			return false, "protected (argus itself: " + w + ")"
+		}
 		if f := ProtectingFeed(ip); f != "" {
 			return false, "protected (feed " + f + ")"
 		}
